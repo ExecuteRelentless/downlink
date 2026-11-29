@@ -18,10 +18,10 @@ struct NetworkTierTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let env = AppEnvironment(
             home: FileManager.default.homeDirectoryForCurrentUser,
-            stateRoot: dir.path("state"), defaultDownloadDir: dir.path("downloads"))
+            stateRoot: dir.path("state"), defaultDownloadDir: dir.path("downloads"),
+            node: InstalledTools.node, bundledEngine: InstalledTools.engine, developerOverride: true)
         let model = AppModel(environment: env, defaults: defaults)
         model.registryFetch = { throw URLError(.cancelled) }
-        if let override = InstalledTools.testOverride { model.settings.torlnkOverride = override }
 
         await model.locateTools()
         #expect(await waitFor(.seconds(30)) { model.enginePhase == .running })

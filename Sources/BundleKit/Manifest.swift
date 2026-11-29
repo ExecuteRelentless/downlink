@@ -20,8 +20,8 @@ public enum Manifest {
         let torlnkDir = engine.appendingPathComponent("node_modules/torlnk")
         guard let torlnk = PackageScan.read(torlnkDir)?.version else { throw ManifestError.unreadable(torlnkDir.path) }
         guard let npmVersion = PackageScan.read(npm)?.version else { throw ManifestError.unreadable(npm.path) }
-        guard let version = SemVer(parsing: torlnk), version >= ToolLocator.minimumTorlnk else {
-            throw ManifestError.torlnkTooOld(found: torlnk, minimum: ToolLocator.minimumTorlnk.description)
+        guard let version = SemVer(parsing: torlnk), version >= EngineResolver.minimumTorlnk else {
+            throw ManifestError.torlnkTooOld(found: torlnk, minimum: EngineResolver.minimumTorlnk.description)
         }
         let manifest = EngineManifest(torlnk: torlnk, node: node, npm: npmVersion, archs: archs)
         try manifest.write(to: engine)

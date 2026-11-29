@@ -40,6 +40,11 @@ enum InstalledTools {
 
     static var cli: URL? { testOverride ?? (StagedPayload.built ? StagedPayload.cli : nil) }
 
+    /// The engine folder holding that cli: `<engine>/node_modules/torlnk/dist/cli.cjs`.
+    static var engine: URL? {
+        cli.map { $0.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
+    }
+
     /// Cheap synchronous check for the suite trait; the tests resolve the real Tools async.
     static var available: Bool { cli != nil && node != nil }
 

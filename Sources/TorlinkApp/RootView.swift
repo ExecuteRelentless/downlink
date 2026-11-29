@@ -12,8 +12,8 @@ struct RootView: View {
             switch model.toolPhase {
             case .locating:
                 Color.clear
-            case .setup(let status):
-                SetupView(status: status)
+            case .damaged:
+                SetupView()
             case .ready:
                 if case .failed(let message, let tail) = model.enginePhase {
                     EngineFailedView(message: message, stderrTail: tail)

@@ -28,8 +28,8 @@ import TorlinkKit
     }
 
     @Test func majorVersionsPastOneAreUntested() {
-        #expect(!ToolLocator.isUntested(SemVer(1, 40, 0)))
-        #expect(ToolLocator.isUntested(SemVer(2, 0, 0)))
+        #expect(!EngineResolver.isUntested(SemVer(1, 40, 0)))
+        #expect(EngineResolver.isUntested(SemVer(2, 0, 0)))
     }
 }
 

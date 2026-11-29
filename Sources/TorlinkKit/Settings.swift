@@ -49,9 +49,4 @@ public struct Settings {
         get { defaults.string(forKey: "latestKnownTorlnk").flatMap(SemVer.init(parsing:)) }
         nonmutating set { defaults.set(newValue?.description, forKey: "latestKnownTorlnk") }
     }
-
-    public var torlnkOverride: URL? {
-        get { defaults.string(forKey: "torlnkOverride").map { URL(fileURLWithPath: $0) } }
-        nonmutating set { defaults.set(newValue?.path, forKey: "torlnkOverride") }
-    }
 }

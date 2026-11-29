@@ -2,96 +2,31 @@ import AppKit
 import SwiftUI
 import TorlinkKit
 
-/// One calm screen per missing or outdated tool.
+/// No engine in the app can run: the copy is incomplete, so the fix is a fresh download.
 struct SetupView: View {
     @Environment(\.appModel) private var model
-    let status: ToolStatus
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Image(systemName: symbol)
+            Image(systemName: "shippingbox")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.title2.weight(.semibold))
-                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(commands, id: \.self) { CopyableCommand(command: $0) }
-            }
-            if let link {
-                Link(link.title, destination: link.url).font(.callout)
+                Text("\(AppInfo.name) is missing part of itself").font(.title2.weight(.semibold))
+                Text("Its download engine is damaged or missing. Download \(AppInfo.name) again and replace this copy. Your downloads and settings are kept.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
+                Link("Download \(AppInfo.name)", destination: AppInfo.releasesURL)
+                    .buttonStyle(.borderedProminent)
                 Button("Check Again") { Task { await model.locateTools() } }
-                    .keyboardShortcut(.defaultAction)
-                Button("Locate Manually…", action: locate)
             }
             .padding(.top, 4)
         }
         .frame(maxWidth: 460, alignment: .leading)
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var symbol: String {
-        switch status {
-        case .nodeMissing, .torlnkMissing: "shippingbox"
-        default: "arrow.up.circle"
-        }
-    }
-
-    private var title: String {
-        switch status {
-        case .nodeMissing: "Torlink needs Node.js"
-        case .nodeTooOld(let found): "Node.js \(found) is too old"
-        case .torlnkMissing: "Install torlink"
-        case .torlnkTooOld(let found): "torlink \(found) needs an update"
-        case .ready: ""
-        }
-    }
-
-    private var detail: String {
-        switch status {
-        case .nodeMissing:
-            "Torlink is a window over the torlink command-line tool, which runs on Node.js. Install Node with Homebrew, or download it from nodejs.org, then install torlink."
-        case .nodeTooOld:
-            "torlink needs Node.js 22 or later. Update Node, then check again."
-        case .torlnkMissing:
-            "Torlink is a window over the torlink command-line tool. Install it once in Terminal, then check again."
-        case .torlnkTooOld:
-            "This app was built against torlink \(ToolLocator.minimumTorlnk) or later. Update it in Terminal, then check again."
-        case .ready: ""
-        }
-    }
-
-    private var commands: [String] {
-        let install = TorlinkUpdater.manualCommand
-        switch status {
-        case .nodeMissing: return ["brew install node", install]
-        case .nodeTooOld: return ["brew upgrade node"]
-        case .torlnkMissing, .torlnkTooOld: return [install]
-        case .ready: return []
-        }
-    }
-
-    private var link: (title: String, url: URL)? {
-        switch status {
-        case .nodeMissing, .nodeTooOld: ("Download Node.js from nodejs.org", URL(string: "https://nodejs.org")!)
-        default: nil
-        }
-    }
-
-    private func locate() {
-        let panel = NSOpenPanel()
-        panel.title = "Locate torlnk"
-        panel.message = "Choose the torlnk program, for example in /opt/homebrew/bin."
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await model.useTorlnk(at: url) }
     }
 }
 

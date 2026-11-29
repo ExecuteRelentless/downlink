@@ -3,7 +3,7 @@ import TorlinkKit
 
 extension AppModel {
     /// The app's one model. Created on first use on the main thread.
-    @MainActor static let shared = AppModel(environment: .live(bundleID: Bundle.main.bundleIdentifier))
+    @MainActor static let shared = AppModel(environment: .live(bundleID: Bundle.main.bundleIdentifier, bundleURL: Bundle.main.bundleURL))
 }
 
 // Why not the type-keyed `@Environment(<ObservableType>.self)` lookup: it traps ("No

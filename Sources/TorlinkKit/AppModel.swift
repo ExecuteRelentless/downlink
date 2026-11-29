@@ -3,7 +3,8 @@ import Observation
 
 public enum ToolPhase: Equatable, Sendable {
     case locating
-    case setup(ToolStatus)
+    /// No engine in the bundle (or its update folder) can even print its version.
+    case damaged
     case ready(Tools)
 }
 
@@ -133,36 +134,38 @@ public final class AppModel {
 
     // MARK: Tools
 
+    /// Picks the engine (newest verified update, one previous, then the bundled one) and
+    /// starts the first that answers `--version`.
     public func locateTools() async {
         toolPhase = .locating
-        let status: ToolStatus
-        if let developer = environment.developerEngine {
-            let probed = await EngineProbe.tools(node: developer.node, cli: EngineLayout.cli(in: developer.engine),
-                                                 home: environment.home, stateDir: environment.engineStateDir)
-            status = probed.map(ToolStatus.ready) ?? .torlnkMissing
-        } else {
-            status = await ToolLocator.locate(
-                home: environment.home, systemDirs: environment.systemDirs, override: settings.torlnkOverride)
-        }
-        guard case .ready(let tools) = status else {
-            await stopEngine()
-            toolPhase = .setup(status)
+        for candidate in engineOrder() {
+            guard let node = environment.node,
+                  let tools = await EngineProbe.tools(node: node, cli: candidate.cli, home: environment.home,
+                                                      stateDir: environment.engineStateDir) else { continue }
+            toolPhase = .ready(tools)
+            Task { await checkForUpdateIfDue(tools) }
+            searchRunner = SearchRunner(node: tools.node, cli: tools.cli, environment: childEnvironment(tools))
+            await startEngine(tools)
             return
         }
-        toolPhase = .ready(tools)
-        Task { await checkForUpdateIfDue(tools) }
-        searchRunner = SearchRunner(node: tools.node, cli: tools.cli, environment: childEnvironment(tools))
-        await startEngine(tools)
+        await stopEngine()
+        toolPhase = .damaged
     }
 
-    public func useTorlnk(at url: URL) async {
-        settings.torlnkOverride = url
-        await locateTools()
+    /// The launch order. Also sweeps unfinished installs and deletes updates the resolver dropped.
+    private func engineOrder() -> [EngineCandidate] {
+        let bundled = environment.bundledEngine.flatMap { EngineStore.candidate(at: $0, origin: .bundled) }
+        if environment.developerOverride { return bundled.map { [$0] } ?? [] }
+        let store = EngineStore(root: environment.engineUpdates)
+        store.sweepStaging()
+        let resolution = EngineResolver.resolve(bundled: bundled, updates: store.installed(), rejected: Set(store.rejected().keys))
+        resolution.delete.forEach { store.remove($0.version) }
+        return resolution.order
     }
 
     /// The installed torlnk when its major version is newer than the app was tested with.
     public var untestedTorlnk: SemVer? {
-        guard case .ready(let tools) = toolPhase, ToolLocator.isUntested(tools.torlnkVersion) else { return nil }
+        guard case .ready(let tools) = toolPhase, EngineResolver.isUntested(tools.torlnkVersion) else { return nil }
         return tools.torlnkVersion
     }
 
