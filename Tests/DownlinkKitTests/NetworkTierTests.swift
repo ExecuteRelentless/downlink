@@ -13,7 +13,7 @@ struct NetworkTierTests {
     @Test(.timeLimit(.minutes(10)))
     func searchDownloadPauseResumeDelete() async throws {
         let dir = try TempDir()
-        let suite = "torlink-network-tests-\(UUID().uuidString)"
+        let suite = "downlink-network-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let env = AppEnvironment(

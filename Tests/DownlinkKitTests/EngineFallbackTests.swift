@@ -50,7 +50,6 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
 @Suite(.serialized) struct EngineFallbackTests {
     let dir: TempDir
     let defaults: UserDefaults
-    let suite = "torlink-fallback-tests-\(UUID().uuidString)"
     var env: AppEnvironment {
         AppEnvironment(home: dir.url, stateRoot: dir.path("state"), defaultDownloadDir: dir.path("downloads"),
                        node: dir.path("Helpers/node"), bundledEngine: dir.path("Resources/engine"))
@@ -60,9 +59,11 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
 
     init() throws {
         dir = try TempDir()
-        defaults = UserDefaults(suiteName: suite)!
+        // An absolute path as the suite name keeps the plist inside the temp dir, never ~/Library/Preferences.
+        defaults = UserDefaults(suiteName: dir.path("defaults").path)!
         try engineFolder("Resources/engine", "1.11.1")
     }
+
 
     func engineFolder(_ path: String, _ version: String) throws {
         try dir.file("\(path)/node_modules/torlnk/dist/cli.cjs", "")
@@ -94,7 +95,6 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
 
     func finish(_ model: AppModel) async {
         await model.shutdown()
-        defaults.removePersistentDomain(forName: suite)
     }
 
     @Test(.timeLimit(.minutes(1)))
