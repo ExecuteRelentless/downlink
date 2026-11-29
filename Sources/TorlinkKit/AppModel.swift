@@ -94,6 +94,8 @@ public final class AppModel {
     @ObservationIgnored private var restartedAutomatically = false
     /// Bumped by every engine start; a start that finds it changed gives up its engine.
     @ObservationIgnored private var engineGeneration = 0
+    @ObservationIgnored private var startChain: Task<Void, Never>?
+    @ObservationIgnored private var startTicket = 0
     @ObservationIgnored private let stateReader: StateFileReader
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
@@ -108,8 +110,6 @@ public final class AppModel {
     /// Online-drive items being moved out of staging, and those asked to stop sharing first.
     @ObservationIgnored private var relocating: Set<String> = []
     @ObservationIgnored private var stopRequested: Set<String> = []
-    /// Swapped in tests; the real one asks macOS.
-    @ObservationIgnored public var mountedVolumes: @Sendable () -> [VolumeIdentity] = Volumes.mounted
     /// What launch repair said to resume and start sharing once the engine is up.
     @ObservationIgnored private var afterStart = (resume: Set<String>(), startSeeding: Set<String>())
     /// Cached existence of finished items' files, checked off the main actor (D11).
@@ -195,7 +195,28 @@ public final class AppModel {
         tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir)
     }
 
+    /// Serialised and coalesced: a start waits for the one before it, and one superseded while
+    /// it waited never runs (a kill within 4 s of boot would trip torlink's safe mode).
+    /// Returns once the newest requested start has finished.
     private func startEngine(_ tools: Tools) async {
+        startTicket += 1
+        let ticket = startTicket
+        let previous = startChain
+        let task = Task { [weak self] in
+            await previous?.value
+            guard let self, ticket == self.startTicket else { return }
+            await self.startEngineNow(tools)
+        }
+        startChain = task
+        var waited = task
+        await task.value
+        while let tail = startChain, tail != waited {
+            waited = tail
+            await tail.value
+        }
+    }
+
+    private func startEngineNow(_ tools: Tools) async {
         engineGeneration += 1
         let generation = engineGeneration
         await stopEngine()
@@ -274,8 +295,7 @@ public final class AppModel {
     }
 
     private var defaultUnavailableNotice: String {
-        let drive = DestinationText.driveName(ofPath: downloadDir.path).map(DestinationText.quoted) ?? "The downloads folder's drive"
-        return "\(drive) isn't connected. New downloads go to \(DestinationText.homeRelative(environment.defaultDownloadDir.path, home: environment.home)) until it's back."
+        DestinationText.defaultNotConnected(downloadDir, fallback: environment.defaultDownloadDir, home: environment.home)
     }
 
     /// Settings' folder: new downloads go there. The engine moves to it on the next add;
@@ -287,6 +307,14 @@ public final class AppModel {
         recentDestinations.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
         settings.recentDestinations = recentDestinations
         await inspectPlaces()
+        // Any macOS prompt for the folder appears now, naming the app (D8).
+        guard let info = place(url), isConnected(url) else { return }
+        enqueue { [weak self] in
+            let staged = info.isStaged
+            if await Task.detached(operation: { WriteProbe.check(url, cloud: staged) }).value == .blocked {
+                await self?.ask(DrivePrompts.blockedAlert(appName: AppInfo.name))
+            }
+        }
     }
 
     /// The Restart button: a fresh start that may auto-restart once again.
@@ -312,6 +340,9 @@ public final class AppModel {
     /// Quit: close the pipe so serve flushes its state and exits (downloads resume next launch).
     public func shutdown() async {
         cancelSearch()
+        // A start still queued or booting gives up its engine instead of outliving the quit.
+        startTicket += 1
+        engineGeneration += 1
         await stopEngine()
     }
 
@@ -441,10 +472,17 @@ public final class AppModel {
     }
 
     private func enqueueAdd(_ source: AddSource, to destination: URL?) -> Task<Void, Never> {
+        enqueue { [weak self] in await self?.runAdd(source, to: destination) }
+    }
+
+    /// Runs after everything already queued: adds, and resume re-checks, which may ask a
+    /// question too, so two alerts never race.
+    @discardableResult
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = addChain
-        let task = Task { [weak self] in
+        let task = Task {
             await previous?.value
-            await self?.runAdd(source, to: destination)
+            await work()
         }
         addChain = task
         return task
@@ -736,12 +774,22 @@ public final class AppModel {
         var rows = transfers(ids)
         if action == .resume {
             // A user Resume clears any hold; space and size holds are checked again first.
-            let rechecked = rows.filter { row in
-                switch ledger[row.id]?.hold { case .noSpace?, .fileTooLarge?: row.state == .paused; default: false }
-            }
-            for row in rechecked { Task { await recheckAndResume(row) } }
+            let rechecked = rows.filter { row in row.state == .paused && ledger[row.id]?.hold?.isUserFixable == true }
+            for row in rechecked { enqueue { [weak self] in await self?.recheckAndResume(row) } }
             rows.removeAll { row in rechecked.contains { $0.id == row.id } }
-            rows.forEach { clearHold($0.id) }
+            let held = rows.filter { ledger[$0.id]?.hold != nil }
+            if !held.isEmpty {
+                for row in held { ledger[row.id]?.hold = nil }
+                saveLedger()
+            }
+        }
+        if action == .retry || action == .resume {
+            // Retry removes before it re-adds: never for a folder whose drive is away.
+            let away = rows.filter { row in row.state == .failed && requestedDir(row.id).map { !isConnected($0) } ?? false }
+            if let first = away.first {
+                notice = "\(DestinationText.quoted(first.placement?.driveName ?? "The drive")) isn't connected. Retry once it's back."
+                rows.removeAll { row in away.contains { $0.id == row.id } }
+            }
         }
         let calls = TransferActions.plan(action, rows: rows, keepSharing: settings.keepSharing)
         guard !calls.isEmpty else { return }
@@ -817,7 +865,8 @@ public final class AppModel {
     public func setKeepSharing(_ keep: Bool) {
         settings.keepSharing = keep
         guard api != nil else { return }
-        let ids = downloads.map(\.id)
+        // Online-drive items always stop sharing so they can move.
+        let ids = downloads.map(\.id).filter { ledger[$0]?.kind.isOnline != true }
         perform { api in
             for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after(TransferActions.stopSharingSoon)) }
         }
@@ -855,10 +904,18 @@ public final class AppModel {
     private func driveRelocations(_ rows: [TransferRow]) {
         for row in rows {
             guard let entry = ledger[row.id], entry.kind.isOnline, !relocating.contains(row.id) else { continue }
+            // Only a finished item that isn't moved yet needs a look on disk.
+            let settled: Bool = switch entry.relocation { case .moved?, .failed?: true; default: false }
+            guard !settled, [.finished, .seeding, .missing].contains(row.state) else { continue }
             let source = FinishedItemLocator.path(dir: entry.engineDir, name: row.name)
             switch StagingPlanner.next(entry, rowState: row.state, seeding: row.state == .seeding, sourceExists: source != nil) {
             case .stopSharing:
-                if stopRequested.insert(row.id).inserted { control(row.id, .stopSeed) }
+                guard let api, stopRequested.insert(row.id).inserted else { continue }
+                let id = row.id
+                Task { [weak self] in
+                    do { try await api.control(id: id, action: .stopSeed) } catch { self?.stopRequested.remove(id) }
+                    self?.refreshSoon()
+                }
             case .move:
                 if let source { relocate(row.id, from: source, into: URL(fileURLWithPath: entry.requestedDir, isDirectory: true)) }
             case .markMoved(let path):
@@ -874,7 +931,13 @@ public final class AppModel {
     private func relocate(_ id: String, from source: URL, into dir: URL) {
         relocating.insert(id)
         Task { [weak self] in
-            let target = await Task.detached { Relocator.target(for: source, into: dir) }.value
+            // After a quit mid-move, the name already chosen, if it is still free.
+            var recorded: URL?
+            if case .moving(let path)? = self?.ledger[id]?.relocation { recorded = URL(fileURLWithPath: path) }
+            let target = await Task.detached { [recorded] in
+                if let recorded, !FileManager.default.fileExists(atPath: recorded.path) { return recorded }
+                return Relocator.target(for: source, into: dir)
+            }.value
             self?.ledger[id]?.relocation = .moving(target: target.path)
             self?.saveLedger()
             let outcome: Relocation
@@ -1003,7 +1066,7 @@ extension AppModel {
     /// Reads the mounted volumes off the main actor and keeps `mountedPaths` current.
     @discardableResult
     func scanVolumes() async -> [VolumeIdentity] {
-        let mounted = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
+        let mounted = await Task.detached { Volumes.mounted() }.value
         let paths = mounted.map(\.mountPath)
         if paths != mountedPaths { mountedPaths = paths }
         return mounted
@@ -1089,7 +1152,7 @@ extension AppModel {
     /// The drive a transfer writes to, when it isn't the home disk or staging.
     public func drive(of row: TransferRow) -> Drive? {
         guard let placement = row.placement, !placement.staged, placement.kind != .internal else { return nil }
-        let mount = ledger[row.id]?.volume.mountPath ?? DestinationText.driveName(ofPath: placement.requestedDir).map { "/Volumes/\($0)" }
+        let mount = ledger[row.id]?.volume.mountPath ?? DestinationText.mountPath(ofPath: placement.requestedDir)
         return mount.map { Drive(name: placement.driveName, mountPath: $0) }
     }
 
@@ -1111,10 +1174,11 @@ extension AppModel {
     /// The reliable way to eject: pause everything on the drive with a hold, then say so.
     public func pauseDownloads(on drive: Drive) {
         let plan = VolumePlanner.onUnmount(mountPath: drive.mountPath, items: volumeItems(), ledger: ledger, ejecting: true)
-        let count = plan.pause.count + plan.stopSeeding.count
+        let paused = plan.pause.count
         Task {
             await applyVolumePlan(plan)
-            notice = "Paused \(count == 1 ? "1 download" : "\(count) downloads") on \(DestinationText.quoted(drive.name)). You can eject it now."
+            let what = paused == 0 ? "Stopped sharing" : "Paused \(paused == 1 ? "1 download" : "\(paused) downloads")"
+            notice = "\(what) on \(DestinationText.quoted(drive.name)). You can eject it now."
             refreshSoon()
         }
     }

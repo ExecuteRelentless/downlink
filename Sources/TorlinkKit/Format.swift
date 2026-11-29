@@ -4,10 +4,24 @@ import Foundation
 public enum Format {
     public static func bytes(_ value: Int64?) -> String {
         guard let value, value > 0 else { return "0 B" }
-        let units = ["B", "KB", "MB", "GB", "TB"]
+        let (n, i) = scaled(value)
+        return String(format: i == 0 ? "%.0f %@" : "%.2f %@", n, ["B", "KB", "MB", "GB", "TB"][i])
+    }
+
+    /// "412 GB", "12.4 GB", "800 MB": one decimal under 100, for space and size sentences.
+    public static func size(_ value: Int64) -> String {
+        guard value > 0 else { return "0 bytes" }
+        let (n, i) = scaled(value)
+        if i == 0 { return "\(value) bytes" }
+        let text = n < 100 ? String(format: "%.1f", n) : String(format: "%.0f", n)
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " " + ["", "KB", "MB", "GB", "TB"][i]
+    }
+
+    /// The value in 1024s and the unit index (0 bytes, 1 KB ... 4 TB).
+    private static func scaled(_ value: Int64) -> (Double, Int) {
         var n = Double(value), i = 0
-        while n >= 1024 && i < units.count - 1 { n /= 1024; i += 1 }
-        return String(format: i == 0 ? "%.0f %@" : "%.2f %@", n, units[i])
+        while n >= 1024 && i < 4 { n /= 1024; i += 1 }
+        return (n, i)
     }
 
     public static func speed(_ bytesPerSecond: Double?) -> String {

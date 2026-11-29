@@ -279,3 +279,53 @@ struct LaunchRepairEngineTests {
         #expect(TransferText.statusLine(row).hasPrefix("Downloading from 3 peers"), "peers mean the check is over")
     }
 }
+
+@Suite struct ReviewFindingTests {
+    let elements = VolumeIdentity(uuid: "U-ELEMENTS", remountURL: nil, name: "Elements", mountPath: "/Volumes/Elements")
+
+    @Test func itemsAddedBeforeDrivesMatchTheirMountedDiskByNameAndAdoptItsUUID() {
+        let plan = VolumePlanner.launchPlan(items: [VolumeItem(id: "old", dir: "/Volumes/Elements/x", state: .active)],
+                                            ledger: DestinationLedger(), mounted: [elements])
+        #expect(plan.pause.isEmpty)
+        #expect(plan.ledger["old"]?.hold == nil)
+        #expect(plan.ledger["old"]?.volume.uuid == "U-ELEMENTS")
+    }
+
+    @Test func launchRepairKeepsAPauseForEjectWhileTheDriveIsStillThere() {
+        var ledger = DestinationLedger()
+        ledger["a"] = LedgerEntry(requestedDir: "/Volumes/Elements/M", engineDir: "/Volumes/Elements/M", kind: .external,
+                                  driveName: "Elements", volume: elements, hold: .ejecting)
+        let item = VolumeItem(id: "a", dir: "/Volumes/Elements/M", state: .paused)
+        let launch = VolumePlanner.launchPlan(items: [item], ledger: ledger, mounted: [elements])
+        #expect(launch.resume.isEmpty)
+        #expect(launch.ledger["a"]?.hold == .ejecting)
+        // A real remount (or a failed eject) still carries on.
+        #expect(VolumePlanner.onMount(elements, items: [item], ledger: ledger).resume == ["a"])
+    }
+
+    func moved() -> TransferRow {
+        var ledger = DestinationLedger()
+        ledger["a"] = LedgerEntry(requestedDir: "/cloud", engineDir: "/state/Staging", kind: .online, driveName: "Dropbox",
+                                  volume: elements, relocation: .moved(path: "/cloud/Film.mkv"))
+        return PlacementDecorator.apply([TransferRow(id: "a", name: "Film.mkv", state: .finished)], ledger: ledger, mounted: ["/"])[0]
+    }
+
+    @Test func deletingAMovedItemSaysItGoesToTheTrash() {
+        let prompt = TransferActions.removePrompt(rows: [moved()], deleteFiles: true)
+        #expect(prompt?.message == "They are moved to the Trash.")
+        #expect(prompt?.destructive == true)
+    }
+
+    @Test func rowsNeedAttentionForHoldsTheUserMustFixAndFailedMoves() {
+        var row = TransferRow(id: "a", name: "x", state: .paused)
+        #expect(!row.needsAttention)
+        row.placement = Placement(driveName: "E", kind: .external, connected: true, hold: .noSpace(need: 1, free: 0), requestedDir: "/V")
+        #expect(row.needsAttention)
+        row.placement?.hold = .disconnected
+        #expect(!row.needsAttention)
+        row = TransferRow(id: "a", name: "x", state: .finished,
+                          placement: Placement(driveName: "D", kind: .online, connected: true, relocation: .failed(message: "m"), requestedDir: "/c"))
+        #expect(row.needsAttention && row.moveFailed)
+        #expect(TransferRow(id: "b", name: "y", state: .failed).needsAttention)
+    }
+}

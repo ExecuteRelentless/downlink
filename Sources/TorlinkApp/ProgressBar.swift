@@ -49,18 +49,6 @@ extension TransferState {
 }
 
 extension TransferRow {
-    /// Failed, missing, or held for something only the user can fix (space, file size, a
-    /// failed move): the row gets the caution badge and a coloured status.
-    var needsAttention: Bool {
-        if state.hasCaution { return true }
-        switch placement?.hold {
-        case .noSpace?, .fileTooLarge?: if state == .paused { return true }
-        default: break
-        }
-        if case .failed? = placement?.relocation, state == .finished { return true }
-        return false
-    }
-
     /// Seeding, finished and missing items fill the bar.
     var barFraction: Double { [.seeding, .finished, .missing].contains(state) ? 1 : fraction }
 }

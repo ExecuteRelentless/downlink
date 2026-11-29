@@ -54,6 +54,24 @@ public enum DestinationText {
         return name
     }
 
+    /// "/Volumes/Elements" for a path on that drive.
+    public static func mountPath(ofPath path: String) -> String? {
+        driveName(ofPath: path).map { "/Volumes/\($0)" }
+    }
+
+    /// Settings' caption, and the launch notice, when the default folder's drive is away.
+    public static func defaultNotConnected(_ dir: URL, fallback: URL, home: URL) -> String {
+        let drive = driveName(ofPath: dir.path).map(quoted) ?? "The downloads folder's drive"
+        return "\(drive) isn't connected. New downloads go to \(homeRelative(fallback.path, home: home)) until it's back."
+    }
+
+    /// Settings' caption under the downloads folder.
+    public static func settingsCaption(_ info: DestinationInfo?, connected: Bool, dir: URL, fallback: URL, home: URL) -> String {
+        if !connected { return defaultNotConnected(dir, fallback: fallback, home: home) }
+        if let info, info.isStaged { return onlineNote(info) }
+        return "New downloads go here unless you pick another place. Items already in your list stay where they are."
+    }
+
     /// The home-relative form of a path ("Downloads/torlink"), or the path itself.
     public static func homeRelative(_ path: String, home: URL) -> String {
         DestinationClassifier.below(path, home.standardizedFileURL.path).map { $0.joined(separator: "/") }.flatMap(\.nilIfEmpty) ?? path
@@ -64,17 +82,4 @@ public enum DestinationText {
 
 extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
-}
-
-extension Format {
-    /// "412 GB", "12.4 GB", "800 MB": one decimal under 100, for space and size sentences.
-    public static func size(_ value: Int64) -> String {
-        guard value > 0 else { return "0 bytes" }
-        let units = ["bytes", "KB", "MB", "GB", "TB"]
-        var n = Double(value), i = 0
-        while n >= 1024 && i < units.count - 1 { n /= 1024; i += 1 }
-        if i == 0 { return "\(value) bytes" }
-        let text = n < 100 ? String(format: "%.1f", n) : String(format: "%.0f", n)
-        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " " + units[i]
-    }
 }

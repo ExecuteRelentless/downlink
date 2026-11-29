@@ -112,13 +112,14 @@ private struct GeneralFields: View {
             Field("Name") { Text(row.name).textSelection(.enabled).lineLimit(3) }
             Field("Size") { Text(row.totalBytes.map { Format.bytes($0) } ?? "Unknown") }
             Field("Where") {
+                let place = model.whereLine(row)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if let place = model.whereLine(row) {
+                    if let place {
                         Image(systemName: place.symbol)
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }
-                    Text((model.whereLine(row)?.text ?? Self.abbreviated(model.folder(for: row)))
+                    Text((place?.text ?? Self.abbreviated(model.folder(for: row)))
                          + (row.placement?.connected == false ? " (not connected)" : ""))
                         .lineLimit(2)
                         .truncationMode(.middle)

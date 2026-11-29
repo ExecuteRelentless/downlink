@@ -22,6 +22,36 @@ public struct Placement: Equatable, Sendable {
     public var staged: Bool { kind.isOnline }
 }
 
+extension Hold {
+    /// Space and file size: only the user can fix these (Resume checks again).
+    public var isUserFixable: Bool {
+        switch self {
+        case .noSpace, .fileTooLarge: true
+        case .disconnected, .ejecting: false
+        }
+    }
+}
+
+extension TransferRow {
+    /// Finished, bound for an online drive, and the move out of staging failed.
+    public var moveFailed: Bool {
+        guard state == .finished, case .failed? = placement?.relocation else { return false }
+        return true
+    }
+
+    /// Finished or sharing and bound for an online drive: no Share, at most Try Again.
+    public var isStagedAndDone: Bool {
+        placement?.staged == true && (state == .finished || state == .seeding)
+    }
+
+    /// Failed, missing, held for space or file size, or a failed move: the row shows a
+    /// caution badge and a coloured status.
+    public var needsAttention: Bool {
+        state == .failed || state == .missing || moveFailed
+            || (state == .paused && placement?.hold?.isUserFixable == true)
+    }
+}
+
 public enum PlacementDecorator {
     /// Adds `placement` to each row with a ledger entry (or on a drive under /Volumes) and
     /// translates engine errors. `missingFinal` holds moved items whose final copy the app

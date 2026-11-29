@@ -173,10 +173,7 @@ extension TransferRow {
     /// The one action a row's control button offers in this state. An online-drive item is
     /// never shared; a failed move offers Try Again.
     var control: (symbol: String, label: String, action: TransferAction)? {
-        if let placement, placement.staged, state == .finished || state == .seeding {
-            if case .failed? = placement.relocation { return ("arrow.clockwise.circle.fill", "Try Again", .retry) }
-            return nil
-        }
+        if isStagedAndDone { return moveFailed ? ("arrow.clockwise.circle.fill", "Try Again", .retry) : nil }
         return switch state {
         case .downloading, .queued: ("pause.circle.fill", "Pause", .pause)
         case .paused: ("play.circle.fill", "Resume", .resume)

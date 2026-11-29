@@ -76,6 +76,11 @@ public enum TransferActions {
         guard let first = rows.first else { return nil }
         let subject = rows.count == 1 ? "\u{201C}\(first.name)\u{201D}" : "\(rows.count) transfers"
         if deleteFiles {
+            // Items moved into an online drive go to the Trash (the app moves them, not torlink).
+            if rows.allSatisfy({ $0.placement?.finalPath != nil }) {
+                return Prompt(title: "Delete the files for \(subject)?", message: "They are moved to the Trash.",
+                              confirm: "Delete Files", destructive: true)
+            }
             return Prompt(
                 title: "Delete the files for \(subject)?",
                 message: "They are deleted from disk, not moved to the Trash. This can't be undone.",

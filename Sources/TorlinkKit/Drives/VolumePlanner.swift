@@ -46,13 +46,16 @@ public struct VolumePlan: Equatable, Sendable {
 }
 
 extension VolumeIdentity {
-    /// The same disk: by UUID when both have one, else by remount URL, else by name.
+    /// The same disk: by UUID when both have one, else by remount URL when both have one.
+    /// A name-only identity (inferred for an item added before drives) matches by name.
     public func matches(_ other: VolumeIdentity) -> Bool {
         if let a = uuid, let b = other.uuid { return a == b }
         if let a = remountURL, let b = other.remountURL { return a == b }
-        if uuid != nil || other.uuid != nil || remountURL != nil || other.remountURL != nil { return false }
-        return name == other.name
+        if isNameOnly || other.isNameOnly { return name == other.name }
+        return false
     }
+
+    var isNameOnly: Bool { uuid == nil && remountURL == nil }
 }
 
 public enum VolumePlanner {
@@ -62,7 +65,8 @@ public enum VolumePlanner {
         for item in items {
             guard let volume = volume(of: item, &plan.ledger) else { continue }
             if let current = mounted.first(where: { $0.matches(volume) }) {
-                cameBack(item, current, &plan)
+                // A pause for eject stands while the drive is still there.
+                cameBack(item, current, resumeEjecting: false, &plan)
             } else {
                 wentAway(item, hold: .disconnected, &plan)
             }
@@ -85,7 +89,7 @@ public enum VolumePlanner {
         var plan = VolumePlan(ledger: ledger)
         for item in items {
             guard let volume = volume(of: item, &plan.ledger), volume.matches(mounted) else { continue }
-            cameBack(item, mounted, &plan)
+            cameBack(item, mounted, resumeEjecting: true, &plan)
         }
         return plan
     }
@@ -95,8 +99,8 @@ public enum VolumePlanner {
     /// items write to staging on this Mac, so they have none.
     private static func volume(of item: VolumeItem, _ ledger: inout DestinationLedger) -> VolumeIdentity? {
         if let entry = ledger[item.id] { return entry.kind == .internal || entry.kind.isOnline ? nil : entry.volume }
-        guard let name = DestinationText.driveName(ofPath: item.dir) else { return nil }
-        let volume = VolumeIdentity(uuid: nil, remountURL: nil, name: name, mountPath: "/Volumes/\(name)")
+        guard let name = DestinationText.driveName(ofPath: item.dir), let mount = DestinationText.mountPath(ofPath: item.dir) else { return nil }
+        let volume = VolumeIdentity(uuid: nil, remountURL: nil, name: name, mountPath: mount)
         ledger[item.id] = LedgerEntry(requestedDir: item.dir, engineDir: item.dir, kind: .external, driveName: name, volume: volume)
         return volume
     }
@@ -123,8 +127,12 @@ public enum VolumePlanner {
         plan.ledger[item.id] = entry
     }
 
-    private static func cameBack(_ item: VolumeItem, _ current: VolumeIdentity, _ plan: inout VolumePlan) {
+    private static func cameBack(_ item: VolumeItem, _ current: VolumeIdentity, resumeEjecting: Bool, _ plan: inout VolumePlan) {
         guard var entry = plan.ledger[item.id] else { return }
+        if entry.volume.isNameOnly {
+            // Matched by name: from now on, by the disk's own identity.
+            (entry.volume.uuid, entry.volume.remountURL) = (current.uuid, current.remountURL)
+        }
         if entry.volume.mountPath != current.mountPath {
             let rebase = PathRebase(from: entry.volume.mountPath, to: current.mountPath)
             if !plan.rebase.contains(rebase) { plan.rebase.append(rebase) }
@@ -132,7 +140,7 @@ public enum VolumePlanner {
             entry.engineDir = rebase.apply(entry.engineDir) ?? entry.engineDir
             entry.volume.mountPath = current.mountPath
         }
-        if entry.hold == .disconnected || entry.hold == .ejecting {
+        if entry.hold == .disconnected || (entry.hold == .ejecting && resumeEjecting) {
             switch item.state {
             case .failed:
                 plan.repairFailed.insert(item.id)

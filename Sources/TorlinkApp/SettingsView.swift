@@ -18,7 +18,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Downloads folder") {
                     HStack(spacing: 8) {
-                        Image(systemName: connected ? place.map { DestinationText.symbol($0.kind) } ?? "folder" : "externaldrive.badge.xmark")
+                        Image(systemName: Destinations.symbol(model.downloadDir, model))
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                         Text(folderLine)
@@ -69,12 +69,7 @@ struct SettingsView: View {
     }
 
     private var caption: String {
-        if !connected {
-            let drive = DestinationText.driveName(ofPath: model.downloadDir.path).map(DestinationText.quoted) ?? "This drive"
-            let fallback = DestinationText.homeRelative(model.environment.defaultDownloadDir.path, home: model.environment.home)
-            return "\(drive) isn't connected. New downloads go to \(fallback) until it's back."
-        }
-        if let place, place.isStaged { return DestinationText.onlineNote(place) }
-        return "New downloads go here unless you pick another place. Items already in your list stay where they are."
+        DestinationText.settingsCaption(place, connected: connected, dir: model.downloadDir,
+                                        fallback: model.environment.defaultDownloadDir, home: model.environment.home)
     }
 }

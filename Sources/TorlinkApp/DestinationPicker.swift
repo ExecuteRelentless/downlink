@@ -45,7 +45,7 @@ struct DestinationPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Picker("Download to", selection: Binding(get: { destination.map(Choice.folder) ?? .standard }, set: pick)) {
-                Label("Downloads folder", systemImage: Destinations.symbol(model.downloadDir, model)).tag(Choice.standard)
+                Label("Downloads folder (default)", systemImage: Destinations.symbol(model.downloadDir, model)).tag(Choice.standard)
                 ForEach(folders, id: \.self) { url in
                     Label(Destinations.menuName(url, model), systemImage: Destinations.symbol(url, model))
                         .tag(Choice.folder(url))
