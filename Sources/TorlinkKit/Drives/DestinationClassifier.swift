@@ -39,6 +39,12 @@ public struct DestinationInfo: Equatable, Sendable {
     public var facts: VolumeFacts
 
     public var isStaged: Bool { kind.isOnline }
+
+    public init(path: String, kind: DestinationKind, driveName: String, volume: VolumeIdentity, subpath: String,
+                isOnlineRoot: Bool, facts: VolumeFacts) {
+        (self.path, self.kind, self.driveName, self.volume) = (path, kind, driveName, volume)
+        (self.subpath, self.isOnlineRoot, self.facts) = (subpath, isOnlineRoot, facts)
+    }
 }
 
 public enum DestinationClassifier {

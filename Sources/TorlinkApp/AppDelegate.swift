@@ -86,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let button = request.buttons.indices.contains(index) ? request.buttons[index] : .cancel
             guard model.alert?.id == request.id else { continue }
             if button == .openPrivacy { NSWorkspace.shared.open(DrivePrompts.privacySettingsURL) }
+            if button == .elsewhere {
+                // Cancelling the folder choice cancels the whole thing.
+                let folder = Destinations.chooseFolder(title: "Download Somewhere Else", startingAt: model.downloadDir)
+                model.answer(folder == nil ? .cancel : .elsewhere, folder: folder)
+                continue
+            }
             model.answer(button)
         }
     }

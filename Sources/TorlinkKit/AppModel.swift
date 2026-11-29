@@ -102,7 +102,9 @@ public final class AppModel {
     @ObservationIgnored var ledger: DestinationLedger
     /// The add funnel's tail: each add waits for the one before it.
     @ObservationIgnored private var addChain: Task<Void, Never>?
-    @ObservationIgnored private var alertReply: CheckedContinuation<DriveAlertButton, Never>?
+    @ObservationIgnored private var alertReply: CheckedContinuation<(DriveAlertButton, URL?), Never>?
+    /// Ids whose post-metadata check is under way.
+    @ObservationIgnored private var postChecking: Set<String> = []
     /// Swapped in tests; the real one asks macOS.
     @ObservationIgnored public var mountedVolumes: @Sendable () -> [String] = Volumes.mountedPaths
 
@@ -311,11 +313,15 @@ public final class AppModel {
         sharingCount = result.sharingCount
         uploadRate = result.uploadRate
         let missing = Set(result.finished.filter { !exists($0) }.map(\.id))
-        let rows = TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing)
+        var rows = TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing)
+        for i in rows.indices {
+            if let error = rows[i].error { rows[i].error = EngineErrorText.plain(error, kind: ledger[rows[i].id]?.kind ?? .internal) }
+        }
         if transfers != rows { transfers = rows }
         let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
         if totals != newTotals { totals = newTotals }
         pendingIds.subtract(result.downloads.map(\.id) + result.finished.map(\.id))
+        runPostMetadataChecks()
         return snapshot
     }
 
@@ -336,7 +342,7 @@ public final class AppModel {
             notice = "That isn't a magnet link or info hash."
             return
         }
-        add(.magnet(magnet, id: id), to: destination)
+        add(.magnet(magnet, id: id, facts: nil), to: destination)
     }
 
     /// serve caps a request body at 1 MB and base64 adds a third, so 700 KB is the limit.
@@ -369,16 +375,28 @@ public final class AppModel {
 
     public func download(_ result: SearchResult, to destination: URL? = nil) {
         if result.sizeBytes > 0 { knownSizes[result.id.lowercased()] = result.sizeBytes }
-        add(.magnet(result.magnet, id: result.id), to: destination)
+        add(.magnet(result.magnet, id: result.id, facts: TorrentFacts(
+            name: result.name, totalBytes: result.sizeBytes > 0 ? result.sizeBytes : nil)), to: destination)
     }
 
     // MARK: The add funnel
 
     public enum AddSource: Sendable {
-        case magnet(String, id: String)
+        /// `facts` holds what a search result said about the torrent, when it came from one.
+        case magnet(String, id: String, facts: TorrentFacts?)
         case torrent(Data)
 
-        var id: String? { if case .magnet(_, let id) = self { id.lowercased() } else { nil } }
+        var id: String? { if case .magnet(_, let id, _) = self { id.lowercased() } else { nil } }
+
+        /// Exact for a .torrent; a search result's name and total; nothing for a bare magnet.
+        var facts: TorrentFacts {
+            switch self {
+            case .magnet(_, _, let facts): facts ?? TorrentFacts(name: nil, totalBytes: nil)
+            case .torrent(let data): TorrentMetaReader.read(data) ?? TorrentFacts(name: nil, totalBytes: nil)
+            }
+        }
+
+        var exact: Bool { if case .torrent = self { true } else { false } }
     }
 
     /// Every add, Retry included, goes through here, one at a time.
@@ -419,6 +437,18 @@ public final class AppModel {
         }
 
         let engineTarget = target
+        let facts = source.facts
+        let staging = info.isStaged ? await inspect(environment.stagingDir) : nil
+        let findings = DestinationChecks.preAdd(
+            info, facts: facts, reserved: reservedBytes(onVolumeOf: (staging ?? info).path, excluding: source.id), staging: staging)
+        if let refusal = findings.first(where: \.isRefusal) {
+            _ = await ask(refusal.alert)
+            return drop()
+        }
+        for warning in findings where await ask(warning.alert).0 != .downloadAnyway {
+            return drop()
+        }
+
         let staged = info.isStaged
         switch await Task.detached(operation: { [target] in WriteProbe.check(target, cloud: staged) }).value {
         case .ok: break
@@ -437,7 +467,7 @@ public final class AppModel {
         let seedTime = addSeedTime
         do {
             let result: AddResult = switch source {
-            case .magnet(let magnet, _): try await api.add(magnet: magnet, seedTime: seedTime)
+            case .magnet(let magnet, _, _): try await api.add(magnet: magnet, seedTime: seedTime)
             case .torrent(let data): try await api.add(torrent: data, seedTime: seedTime)
             }
             if result.outcome == .duplicate {
@@ -445,7 +475,7 @@ public final class AppModel {
             } else if let id = source.id ?? result.infoHash {
                 ledger[id] = LedgerEntry(
                     requestedDir: target.path, engineDir: engineTarget.path, kind: info.kind,
-                    driveName: info.driveName, volume: info.volume)
+                    driveName: info.driveName, volume: info.volume, checked: source.exact)
                 saveLedger()
             }
             if explicit { noteRecent(target) }
@@ -499,20 +529,113 @@ public final class AppModel {
         settings.recentDestinations = []
     }
 
-    /// Shows `alert` and waits for the button. One at a time: the funnel is serial.
-    func ask(_ alert: DriveAlert) async -> DriveAlertButton {
-        alertReply?.resume(returning: .cancel)
+    /// Shows `alert` and waits for the button (and, for Download Somewhere Else…, the folder).
+    @discardableResult
+    func ask(_ alert: DriveAlert) async -> (DriveAlertButton, URL?) {
+        alertReply?.resume(returning: (.cancel, nil))
         return await withCheckedContinuation { continuation in
             alertReply = continuation
             self.alert = alert
         }
     }
 
-    public func answer(_ button: DriveAlertButton) {
+    public func answer(_ button: DriveAlertButton, folder: URL? = nil) {
         alert = nil
         let reply = alertReply
         alertReply = nil
-        reply?.resume(returning: button)
+        reply?.resume(returning: (button, folder))
+    }
+
+    /// The mount a path is on: the longest mounted path that contains it.
+    private func mount(of path: String) -> String {
+        mountedPaths.filter { DestinationClassifier.below(path, $0) != nil }.max { $0.count < $1.count } ?? "/"
+    }
+
+    /// What active downloads writing to the same volume as `path` still need.
+    private func reservedBytes(onVolumeOf path: String, excluding id: String?) -> Int64 {
+        let volume = mount(of: path)
+        return downloads.filter { $0.isActive && $0.id != id }.reduce(0) { sum, d in
+            guard let total = d.totalBytes, total > 0,
+                  let dir = ledger[d.id]?.engineDir ?? d.dir, mount(of: dir) == volume else { return sum }
+            return sum + total * Int64(100 - d.progress) / 100
+        }
+    }
+
+    private func cachedFacts(_ id: String) async -> TorrentFacts? {
+        let file = environment.engineStateDir.appendingPathComponent("data/torrents/\(id).torrent")
+        return await Task.detached { (try? Data(contentsOf: file)).flatMap(TorrentMetaReader.read) }.value
+    }
+
+    /// Exact checks once metadata is in: a failure pauses the item with a hold.
+    private func runPostMetadataChecks() {
+        for d in downloads where d.isActive && (d.totalBytes ?? 0) > 0 && !postChecking.contains(d.id) {
+            guard let entry = ledger[d.id], !entry.checked else { continue }
+            postChecking.insert(d.id)
+            Task { [weak self] in
+                await self?.postMetadataCheck(d)
+                self?.postChecking.remove(d.id)
+            }
+        }
+    }
+
+    private func postMetadataCheck(_ d: DownloadRow) async {
+        guard ledger[d.id] != nil else { return }
+        let findings = await holdFindings(id: d.id, name: d.name, total: d.totalBytes, progress: 0)
+        guard var entry = ledger[d.id] else { return }
+        entry.checked = true
+        if let hold = findings.first?.hold {
+            entry.hold = hold
+            control(d.id, .pause)
+        }
+        ledger[d.id] = entry
+        saveLedger()
+    }
+
+    /// The space and file-size findings for an item in the list, from its cached .torrent.
+    private func holdFindings(id: String, name: String, total: Int64?, progress: Int) async -> [CheckResult] {
+        guard let entry = ledger[id] else { return [] }
+        var facts = await cachedFacts(id) ?? TorrentFacts(name: name, totalBytes: total)
+        // Only what is still to come needs room.
+        facts.totalBytes = facts.totalBytes.map { $0 * Int64(100 - progress) / 100 }
+        let info = await inspect(URL(fileURLWithPath: entry.requestedDir, isDirectory: true))
+        let staging = info.isStaged ? await inspect(environment.stagingDir) : nil
+        return DestinationChecks.postMetadata(
+            info, facts: facts, reserved: reservedBytes(onVolumeOf: (staging ?? info).path, excluding: id), staging: staging)
+    }
+
+    /// Resume on an item held for space or file size checks again first; if it still fails,
+    /// the user picks Resume Anyway (space only), Download Somewhere Else… or Cancel.
+    private func recheckAndResume(_ row: TransferRow) async {
+        let findings = await holdFindings(id: row.id, name: row.name, total: row.totalBytes, progress: row.progress)
+        guard let finding = findings.first else { return resumeClearingHold(row.id) }
+        var alert = finding.alert
+        alert.buttons = (finding.hold.map { if case .noSpace = $0 { [.resumeAnyway] } else { [] } } ?? []) + [.elsewhere, .cancel]
+        switch await ask(alert) {
+        case (.resumeAnyway, _):
+            resumeClearingHold(row.id)
+        case (.elsewhere, let folder?):
+            guard let api, let magnet = row.magnet else { return }
+            do {
+                try await api.control(id: row.id, action: .delete)
+                forget(row.id)
+                add(.magnet(magnet, id: row.id, facts: nil), to: folder)
+            } catch {
+                notice = Self.describe(error)
+            }
+        default:
+            break
+        }
+    }
+
+    private func resumeClearingHold(_ id: String) {
+        clearHold(id)
+        control(id, .resume)
+    }
+
+    private func clearHold(_ id: String) {
+        guard ledger[id]?.hold != nil else { return }
+        ledger[id]?.hold = nil
+        saveLedger()
     }
 
     func saveLedger() {
@@ -541,7 +664,16 @@ public final class AppModel {
     /// Runs `action` over the transfers with these ids as one request batch. A failing call
     /// doesn't stop the rest (Pause All with one gone item still pauses the others).
     public func apply(_ action: TransferAction, to ids: Set<String>) {
-        let rows = transfers(ids)
+        var rows = transfers(ids)
+        if action == .resume {
+            // A user Resume clears any hold; space and size holds are checked again first.
+            let rechecked = rows.filter { row in
+                switch ledger[row.id]?.hold { case .noSpace?, .fileTooLarge?: row.state == .paused; default: false }
+            }
+            for row in rechecked { Task { await recheckAndResume(row) } }
+            rows.removeAll { row in rechecked.contains { $0.id == row.id } }
+            rows.forEach { clearHold($0.id) }
+        }
         let calls = TransferActions.plan(action, rows: rows, keepSharing: settings.keepSharing)
         guard !calls.isEmpty else { return }
         // Retry re-adds through the funnel, to the folder the item was asked to go to.
@@ -558,7 +690,7 @@ public final class AppModel {
                     case .add(let magnet, _):
                         guard let self, let id = MagnetInput.infoHash(from: magnet) else { continue }
                         self.pendingIds.insert(id)
-                        await self.enqueueAdd(.magnet(magnet, id: id), to: retryDirs[magnet] ?? nil).value
+                        await self.enqueueAdd(.magnet(magnet, id: id, facts: nil), to: retryDirs[magnet] ?? nil).value
                     }
                 } catch {
                     firstError = firstError ?? error
