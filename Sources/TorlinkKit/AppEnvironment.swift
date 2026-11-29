@@ -7,12 +7,17 @@ public struct AppEnvironment: Sendable {
     public var stateRoot: URL
     public var defaultDownloadDir: URL
     public var systemDirs: [URL]
+    /// `TORLINK_MAC_NODE` and `TORLINK_MAC_ENGINE` (an engine folder holding
+    /// `node_modules/torlnk`), for `swift run` and tests: run that engine as it is.
+    public var developerEngine: (node: URL, engine: URL)?
 
-    public init(home: URL, stateRoot: URL, defaultDownloadDir: URL, systemDirs: [URL] = ToolLocator.defaultSystemDirs) {
+    public init(home: URL, stateRoot: URL, defaultDownloadDir: URL, systemDirs: [URL] = ToolLocator.defaultSystemDirs,
+                developerEngine: (node: URL, engine: URL)? = nil) {
         self.home = home
         self.stateRoot = stateRoot
         self.defaultDownloadDir = defaultDownloadDir
         self.systemDirs = systemDirs
+        self.developerEngine = developerEngine
     }
 
     public var engineStateDir: URL { stateRoot.appendingPathComponent("engine", isDirectory: true) }
@@ -32,6 +37,10 @@ public struct AppEnvironment: Sendable {
             ?? home.appendingPathComponent("Library/Application Support/\(id)", isDirectory: true)
         let downloads = processEnvironment["TORLINK_MAC_DOWNLOAD_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? home.appendingPathComponent("Downloads/torlink", isDirectory: true)
-        return AppEnvironment(home: home, stateRoot: state, defaultDownloadDir: downloads)
+        var developer: (node: URL, engine: URL)?
+        if let node = processEnvironment["TORLINK_MAC_NODE"], let engine = processEnvironment["TORLINK_MAC_ENGINE"] {
+            developer = (URL(fileURLWithPath: node), URL(fileURLWithPath: engine, isDirectory: true))
+        }
+        return AppEnvironment(home: home, stateRoot: state, defaultDownloadDir: downloads, developerEngine: developer)
     }
 }

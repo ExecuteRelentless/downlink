@@ -135,8 +135,15 @@ public final class AppModel {
 
     public func locateTools() async {
         toolPhase = .locating
-        let status = await ToolLocator.locate(
-            home: environment.home, systemDirs: environment.systemDirs, override: settings.torlnkOverride)
+        let status: ToolStatus
+        if let developer = environment.developerEngine {
+            let probed = await EngineProbe.tools(node: developer.node, cli: EngineLayout.cli(in: developer.engine),
+                                                 home: environment.home, stateDir: environment.engineStateDir)
+            status = probed.map(ToolStatus.ready) ?? .torlnkMissing
+        } else {
+            status = await ToolLocator.locate(
+                home: environment.home, systemDirs: environment.systemDirs, override: settings.torlnkOverride)
+        }
         guard case .ready(let tools) = status else {
             await stopEngine()
             toolPhase = .setup(status)
@@ -144,7 +151,7 @@ public final class AppModel {
         }
         toolPhase = .ready(tools)
         Task { await checkForUpdateIfDue(tools) }
-        searchRunner = SearchRunner(torlnk: tools.torlnk, environment: childEnvironment(tools))
+        searchRunner = SearchRunner(node: tools.node, cli: tools.cli, environment: childEnvironment(tools))
         await startEngine(tools)
     }
 
@@ -225,7 +232,8 @@ public final class AppModel {
         await prepareSpawn()
         guard generation == engineGeneration else { return }
         let engine = EngineProcess(config: EngineConfig(
-            torlnk: tools.torlnk,
+            node: tools.node,
+            cli: tools.cli,
             environment: childEnvironment(tools),
             downloadDir: engineDir,
             pidFile: environment.pidFile))

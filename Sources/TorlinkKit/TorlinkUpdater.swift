@@ -66,7 +66,7 @@ public struct TorlinkUpdater: Sendable {
             return .manual(command: Self.manualCommand)
         }
         let prefixPath = prefix.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if prefixPath.hasPrefix("/nix/") || tools.torlnk.resolvingSymlinksInPath().path.hasPrefix("/nix/") {
+        if prefixPath.hasPrefix("/nix/") || tools.cli.path.hasPrefix("/nix/") {
             return .managedByNix
         }
         let modules = URL(fileURLWithPath: prefixPath).appendingPathComponent("lib/node_modules")
@@ -91,8 +91,9 @@ public struct TorlinkUpdater: Sendable {
 
     private func npm(_ arguments: [String], in directory: URL? = nil, timeout: Duration = .seconds(30)) async throws -> ProcessResult {
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = tools.searchPath
+        env["PATH"] = tools.node.deletingLastPathComponent().path + ":/usr/bin:/bin"
         env.merge(extraEnvironment) { _, new in new }
-        return try await ProcessRunner.run(tools.npm, arguments, environment: env, currentDirectory: directory, timeout: timeout)
+        let npm = tools.node.deletingLastPathComponent().appendingPathComponent("npm")
+        return try await ProcessRunner.run(npm, arguments, environment: env, currentDirectory: directory, timeout: timeout)
     }
 }

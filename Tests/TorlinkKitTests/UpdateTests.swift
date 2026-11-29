@@ -56,7 +56,7 @@ import TorlinkKit
         esac
         """)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path("bin/npm").path)
-        tools = Tools(torlnk: torlnk, node: node, torlnkVersion: SemVer(1, 11, 1), nodeVersion: SemVer(22, 15, 0))
+        tools = Tools(node: node, cli: torlnk, torlnkVersion: SemVer(1, 11, 1), nodeVersion: SemVer(22, 15, 0))
     }
 
     func calls() throws -> [(cwd: String, path: String, args: String)] {
@@ -72,7 +72,7 @@ import TorlinkKit
         let calls = try calls()
         #expect(calls.map(\.args) == ["prefix -g", "install -g torlnk@latest --ignore-scripts", "root -g", "rebuild node-datachannel"])
         #expect(calls[3].cwd.hasSuffix("/prefix/lib/node_modules/torlnk"))
-        #expect(calls[1].path.hasPrefix(tools.searchPath))
+        #expect(calls[1].path.hasPrefix(tools.node.deletingLastPathComponent().path + ":"))
     }
 
     @Test func aFailedInstallReportsItsStderr() async throws {
@@ -96,7 +96,7 @@ import TorlinkKit
         let nixNpm = try dir.file("nix/bin/npm", "#!/bin/sh\necho /nix/store/abc-nodejs-22\n")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: nixNpm.path)
         let node = try dir.executable("nix/bin/node", printing: "v22.15.0")
-        let nixTools = Tools(torlnk: tools.torlnk, node: node, torlnkVersion: SemVer(1, 11, 1), nodeVersion: SemVer(22, 15, 0))
+        let nixTools = Tools(node: node, cli: tools.cli, torlnkVersion: SemVer(1, 11, 1), nodeVersion: SemVer(22, 15, 0))
         #expect(await TorlinkUpdater(tools: nixTools).update() == .managedByNix)
     }
 }

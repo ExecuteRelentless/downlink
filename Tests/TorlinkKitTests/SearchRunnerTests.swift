@@ -9,11 +9,15 @@ import TorlinkKit
         dir = try TempDir()
         fake = dir.path("torlnk")
         try FileManager.default.copyItem(at: Fixture.url("fake-torlnk.sh"), to: fake)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        // Not executable: the runner must hand it to node, never rely on a shebang.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fake.path)
     }
 
+    /// `/bin/sh` stands in for node: `sh <cli> search …` runs the fake the way node runs cli.cjs.
+    static let node = URL(fileURLWithPath: "/bin/sh")
+
     func runner(_ env: [String: String]) -> SearchRunner {
-        SearchRunner(torlnk: fake, environment: env.merging(["PATH": "/usr/bin:/bin"]) { a, _ in a })
+        SearchRunner(node: Self.node, cli: fake, environment: env.merging(["PATH": "/usr/bin:/bin"]) { a, _ in a })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -92,10 +96,9 @@ struct SharedModeRunner {
         let wrapper = pidfile.deletingLastPathComponent().appendingPathComponent("torlnk-modal")
         try """
         #!/bin/sh
-        FAKE_MODE=$(cat "\(modeFile.path)") exec "\(fake.path)" "$@"
+        FAKE_MODE=$(cat "\(modeFile.path)") exec /bin/sh "\(fake.path)" "$@"
         """.write(to: wrapper, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
-        runner = SearchRunner(torlnk: wrapper, environment: [
+        runner = SearchRunner(node: SearchRunnerTests.node, cli: wrapper, environment: [
             "PATH": "/usr/bin:/bin", "FAKE_PIDFILE": pidfile.path, "FAKE_DOC": Fixture.url("search-ok.json").path,
         ])
     }

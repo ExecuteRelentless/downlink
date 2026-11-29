@@ -20,18 +20,20 @@ public enum SearchError: Error, Equatable {
     case failed(exitCode: Int32, stderrTail: String)
 }
 
-/// Runs `torlnk search`. A new search (or `cancel()`) terminates the one in flight, and a
+/// Runs `node <cli> search`. A new search (or `cancel()`) terminates the one in flight, and a
 /// generation token makes sure a superseded search can never deliver its output.
 public actor SearchRunner {
     public static let timeout = "20s"
 
-    private let torlnk: URL
+    private let node: URL
+    private let cli: URL
     private let environment: [String: String]
     private var generation = 0
     private var current: Task<ProcessResult, Error>?
 
-    public init(torlnk: URL, environment: [String: String]) {
-        self.torlnk = torlnk
+    public init(node: URL, cli: URL, environment: [String: String]) {
+        self.node = node
+        self.cli = cli
         self.environment = environment
     }
 
@@ -40,11 +42,11 @@ public actor SearchRunner {
         let mine = generation
         current?.cancel()
 
-        var args = ["search", query]
+        var args = [cli.path, "search", query]
         if category != .all { args += ["--category", category.rawValue] }
         args += ["--timeout", Self.timeout]
-        let (torlnk, environment) = (self.torlnk, self.environment)
-        let task = Task { try await ProcessRunner.run(torlnk, args, environment: environment) }
+        let (node, environment) = (self.node, self.environment)
+        let task = Task { try await ProcessRunner.run(node, args, environment: environment) }
         current = task
 
         let result = try await withTaskCancellationHandler {

@@ -1,29 +1,17 @@
 import Foundation
 
+/// One runnable engine: the node binary and the torlnk `cli.cjs` it runs.
 public struct Tools: Equatable, Sendable {
-    public var torlnk: URL
     public var node: URL
+    public var cli: URL
     public var torlnkVersion: SemVer
     public var nodeVersion: SemVer
 
-    public init(torlnk: URL, node: URL, torlnkVersion: SemVer, nodeVersion: SemVer) {
-        self.torlnk = torlnk
+    public init(node: URL, cli: URL, torlnkVersion: SemVer, nodeVersion: SemVer) {
         self.node = node
+        self.cli = cli
         self.torlnkVersion = torlnkVersion
         self.nodeVersion = nodeVersion
-    }
-
-    /// npm installed beside node.
-    public var npm: URL { node.deletingLastPathComponent().appendingPathComponent("npm") }
-
-    /// PATH for anything that runs torlnk: its shebang is `#!/usr/bin/env node`.
-    public var searchPath: String { Self.searchPath(torlnk: torlnk, node: node) }
-
-    static func searchPath(torlnk: URL, node: URL) -> String {
-        var dirs: [String] = []
-        for dir in [torlnk.deletingLastPathComponent().path, node.deletingLastPathComponent().path, "/usr/bin", "/bin"]
-        where !dirs.contains(dir) { dirs.append(dir) }
-        return dirs.joined(separator: ":")
     }
 }
 
@@ -64,12 +52,14 @@ public enum ToolLocator {
         }
 
         guard let node else { return .nodeMissing }
-        guard let nodeVersion = await version(of: node, path: nil) else { return .nodeMissing }
+        guard let nodeVersion = await EngineProbe.nodeVersion(node) else { return .nodeMissing }
         guard nodeVersion >= minimumNode else { return .nodeTooOld(found: nodeVersion.description) }
         guard let torlnk else { return .torlnkMissing }
-        guard let torlnkVersion = await version(of: torlnk, path: Tools.searchPath(torlnk: torlnk, node: node)) else { return .torlnkMissing }
+        let cli = torlnk.resolvingSymlinksInPath()
+        let env = Tools.childEnvironment(node: node, home: home, stateDir: FileManager.default.temporaryDirectory)
+        guard let torlnkVersion = await EngineProbe.torlnkVersion(node: node, cli: cli, environment: env) else { return .torlnkMissing }
         guard torlnkVersion >= minimumTorlnk else { return .torlnkTooOld(found: torlnkVersion.description) }
-        return .ready(Tools(torlnk: torlnk, node: node, torlnkVersion: torlnkVersion, nodeVersion: nodeVersion))
+        return .ready(Tools(node: node, cli: cli, torlnkVersion: torlnkVersion, nodeVersion: nodeVersion))
     }
 
     /// Version-manager and per-user install dirs, in search order.
@@ -98,15 +88,6 @@ public enum ToolLocator {
         FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
     }
 
-    static func version(of tool: URL, path: String?) async -> SemVer? {
-        var env = ProcessInfo.processInfo.environment
-        if let path { env["PATH"] = path }
-        env["TORLINK_NO_UPDATE_CHECK"] = "1"
-        guard let result = try? await ProcessRunner.run(tool, ["--version"], environment: env, timeout: .seconds(10)),
-              result.exitCode == 0 else { return nil }
-        return SemVer(parsing: result.stdoutText)
-    }
-
     public static let loginShellProbe: ShellProbe = {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         let script = #"echo "torlnk=$(command -v torlnk)"; echo "node=$(command -v node)""#
@@ -122,12 +103,13 @@ public enum ToolLocator {
 }
 
 extension Tools {
-    /// The environment every torlnk child gets: a PATH that finds node, app-owned state,
-    /// no update check, and no WebRTC (node-datachannel burns a core while idle, upstream #119).
-    public func childEnvironment(home: URL, stateDir: URL) -> [String: String] {
+    /// The environment every torlnk child gets, the version probe included: node's folder on
+    /// PATH, app-owned state, no update check, and no WebRTC (node-datachannel burns a core
+    /// while idle, upstream #119).
+    public static func childEnvironment(node: URL, home: URL, stateDir: URL) -> [String: String] {
         let process = ProcessInfo.processInfo.environment
         var env: [String: String] = [
-            "PATH": searchPath,
+            "PATH": [node.deletingLastPathComponent().path, "/usr/bin", "/bin"].joined(separator: ":"),
             "HOME": home.path,
             "TMPDIR": process["TMPDIR"] ?? NSTemporaryDirectory(),
             "TORLINK_STATE_DIR": stateDir.path,
@@ -136,5 +118,43 @@ extension Tools {
         ]
         if let lang = process["LANG"] { env["LANG"] = lang }
         return env
+    }
+
+    public func childEnvironment(home: URL, stateDir: URL) -> [String: String] {
+        Self.childEnvironment(node: node, home: home, stateDir: stateDir)
+    }
+}
+
+public enum EngineLayout {
+    /// Where an engine folder (bundled, updated or a developer's) keeps the cli.
+    public static func cli(in engine: URL) -> URL {
+        engine.appendingPathComponent("node_modules/torlnk/dist/cli.cjs")
+    }
+}
+
+/// Asks an engine what it is, by running it.
+public enum EngineProbe {
+    /// Both versions, or nil when node or the cli cannot answer.
+    public static func tools(node: URL, cli: URL, home: URL, stateDir: URL) async -> Tools? {
+        guard let nodeVersion = await nodeVersion(node) else { return nil }
+        let env = Tools.childEnvironment(node: node, home: home, stateDir: stateDir)
+        guard let torlnkVersion = await torlnkVersion(node: node, cli: cli, environment: env) else { return nil }
+        return Tools(node: node, cli: cli, torlnkVersion: torlnkVersion, nodeVersion: nodeVersion)
+    }
+
+    public static func nodeVersion(_ node: URL) async -> SemVer? {
+        await version(node, ["--version"], environment: ["PATH": "/usr/bin:/bin"])
+    }
+
+    /// `node <cli> --version`, which loads torlnk's whole module graph.
+    public static func torlnkVersion(node: URL, cli: URL, environment: [String: String]) async -> SemVer? {
+        await version(node, [cli.path, "--version"], environment: environment)
+    }
+
+    private static func version(_ executable: URL, _ arguments: [String], environment: [String: String]) async -> SemVer? {
+        guard FileManager.default.isExecutableFile(atPath: executable.path),
+              let result = try? await ProcessRunner.run(executable, arguments, environment: environment, timeout: .seconds(15)),
+              result.exitCode == 0 else { return nil }
+        return SemVer(parsing: result.stdoutText)
     }
 }

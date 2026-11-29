@@ -1,13 +1,15 @@
 import Foundation
 
 public struct EngineConfig: Sendable {
-    public var torlnk: URL
+    public var node: URL
+    public var cli: URL
     public var environment: [String: String]
     public var downloadDir: URL
     public var pidFile: URL
 
-    public init(torlnk: URL, environment: [String: String], downloadDir: URL, pidFile: URL) {
-        self.torlnk = torlnk
+    public init(node: URL, cli: URL, environment: [String: String], downloadDir: URL, pidFile: URL) {
+        self.node = node
+        self.cli = cli
         self.environment = environment
         self.downloadDir = downloadDir
         self.pidFile = pidFile
@@ -113,7 +115,7 @@ public actor EngineProcess {
     private func spawn(_ endpoint: Endpoint) throws -> Running {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", Self.wrapperScript, "sh", config.torlnk.path, "serve",
+        process.arguments = ["-c", Self.wrapperScript, "sh", config.node.path, config.cli.path, "serve",
                              "--host", "127.0.0.1", "--port", String(endpoint.port), "--to", config.downloadDir.path]
         var env = config.environment
         env["TORLINK_API_TOKEN"] = endpoint.token

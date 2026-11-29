@@ -43,7 +43,8 @@ struct EngineSandbox {
 
     func config(downloadDir: URL? = nil) -> EngineConfig {
         EngineConfig(
-            torlnk: tools.torlnk,
+            node: tools.node,
+            cli: tools.cli,
             environment: tools.childEnvironment(home: FileManager.default.homeDirectoryForCurrentUser, stateDir: stateDir),
             downloadDir: downloadDir ?? downloads,
             pidFile: pidFile)
