@@ -67,6 +67,7 @@ The `echo` to the pidfile is the one addition I did not run. The app holds the w
   4. Fall back to revealing `dir`.
 - **Why not `torlnk files`.** It is a second process, lists a single root, and has no id-to-path mapping.
 - **Why not parse the cached `.torrent`.** It needs a bencode parser for no gain on macOS.
+- **Superseded in part:** fs-chunk-store strips reserved characters from file names, and drives need exact file sizes, so the app now reads the cached `.torrent` after all. See [drives-plan.md](drives-plan.md) (Findings: Filenames; D10).
 - **Risk.** The state files are an internal, unversioned format. Decode every field as optional, degrade to "open downloads folder", and let the integration test catch drift.
 
 ### D4. Size, ETA, failure text and upload rate come from the app

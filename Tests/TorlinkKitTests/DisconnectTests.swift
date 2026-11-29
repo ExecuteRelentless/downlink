@@ -267,3 +267,15 @@ struct LaunchRepairEngineTests {
         #expect(back.state == .missing)
     }
 }
+
+@Suite struct VerifyingTextTests {
+    @Test func afterARestartAStalledRowIsCheckingItsData() {
+        var row = TransferRow(id: "a", name: "Film.mkv", state: .downloading, progress: 40, totalBytes: 100)
+        #expect(TransferText.statusLine(row) == "Stalled – no peers connected")
+        row.verifying = true
+        #expect(TransferText.statusLine(row) == "Checking downloaded data…")
+        #expect(TransferText.compactStatus(row) == "Checking…")
+        row.peers = 3
+        #expect(TransferText.statusLine(row).hasPrefix("Downloading from 3 peers"), "peers mean the check is over")
+    }
+}

@@ -28,6 +28,8 @@ public struct TransferRow: Identifiable, Equatable, Sendable {
     public var completedAt: Date?
     /// The drive it is on and what the app is doing about it (`PlacementDecorator`).
     public var placement: Placement?
+    /// The engine restarted under it and is re-checking the data already on disk.
+    public var verifying = false
 
     public init(
         id: String, name: String, state: TransferState, progress: Int = 0, totalBytes: Int64? = nil,

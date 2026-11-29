@@ -31,6 +31,7 @@ public enum DrivePrompts {
     }
 
     public static func blockedAlert(appName: String) -> DriveAlert {
-        DriveAlert(title: blocked(appName: appName), buttons: [.openPrivacy, .cancel])
+        DriveAlert(title: "macOS is blocking \(appName) from this folder.",
+                   message: "Allow it in System Settings > Privacy & Security > Files and Folders.", buttons: [.openPrivacy, .cancel])
     }
 }

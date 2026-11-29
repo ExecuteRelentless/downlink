@@ -200,7 +200,7 @@ private struct ResultsTable: View {
             TableColumn("") { r in
                 DownloadButton(result: r)
             }
-            .width(96)
+            .width(112)
         }
     }
 }
@@ -213,7 +213,7 @@ private struct DownloadButton: View {
         if model.isKnown(result.id) {
             Label("Added", systemImage: "checkmark")
                 .foregroundStyle(.secondary)
-                .help(model.placeName(result.id).map { "Downloading to \($0)" } ?? "In your list")
+                .help(model.placeName(result.id).map { "Added to \($0)" } ?? "In your list")
                 .accessibilityLabel("\(result.name) is in your list")
         } else {
             // A click downloads to the default folder; the arrow offers the other places.

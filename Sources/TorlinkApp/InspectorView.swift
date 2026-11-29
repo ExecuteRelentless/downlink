@@ -49,7 +49,7 @@ private struct InspectorHeader: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if rows.count == 1 {
-                FileIcon(name: rows[0].name, size: 32, caution: rows[0].state.hasCaution)
+                FileIcon(name: rows[0].name, size: 32, caution: rows[0].needsAttention)
             } else {
                 Image(systemName: rows.isEmpty ? "tray" : "square.stack")
                     .font(.system(size: 24, weight: .light))
@@ -118,7 +118,8 @@ private struct GeneralFields: View {
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }
-                    Text(model.whereLine(row)?.text ?? Self.abbreviated(model.folder(for: row)))
+                    Text((model.whereLine(row)?.text ?? Self.abbreviated(model.folder(for: row)))
+                         + (row.placement?.connected == false ? " (not connected)" : ""))
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .textSelection(.enabled)

@@ -164,7 +164,7 @@ struct TransferContextMenu: View {
             ForEach(applicable(rows), id: \.self) { action in
                 Button(title(action, rows)) { model.apply(action, to: ids) }
             }
-            if rows.contains(where: { $0.state == .finished && $0.placement?.staged == true }) {
+            if !model.can(.share, ids), rows.contains(where: { $0.state == .finished && $0.placement?.staged == true }) {
                 Button("Share") {}
                     .disabled(true)
                     .help(TransferCommands.onlineShareHelp)

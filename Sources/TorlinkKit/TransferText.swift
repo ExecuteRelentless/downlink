@@ -20,6 +20,7 @@ public enum TransferText {
     public static func statusLine(_ row: TransferRow) -> String {
         if let text = placementStatus(row)?.full { return text }
         return switch row.state {
+        case .downloading where row.peers == 0 && row.verifying && row.progress > 0: "Checking downloaded data…"
         case .downloading where row.peers == 0:
             row.progress == 0 ? "Finding peers…" : "Stalled – no peers connected"
         case .downloading: "Downloading from \(Format.peers(row.peers)) – ↓ \(Format.rate(row.downSpeed))"
@@ -37,6 +38,7 @@ public enum TransferText {
     public static func compactStatus(_ row: TransferRow) -> String {
         if let text = placementStatus(row)?.compact { return text }
         return switch row.state {
+        case .downloading where row.peers == 0 && row.verifying && row.progress > 0: "Checking…"
         case .downloading:
             if let eta = row.eta { "\(Format.eta(eta)) remaining" }
             else if row.downSpeed > 0 { "↓ \(Format.rate(row.downSpeed))" }

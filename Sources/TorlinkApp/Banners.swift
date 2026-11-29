@@ -7,7 +7,7 @@ struct Banners: View {
 
     var body: some View {
         if model.showRecoveredBanner { RecoveredBanner() }
-        ForEach(model.disconnectedDrives, id: \.name) { drive in
+        ForEach(Array(model.disconnectedDrives.enumerated()), id: \.offset) { _, drive in
             DriveAwayBanner(name: drive.name, paused: drive.paused)
         }
         if let version = model.untestedTorlnk {

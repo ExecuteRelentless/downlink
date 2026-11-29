@@ -39,8 +39,8 @@ public enum CheckResult: Equatable, Sendable {
                        message: fat32 ? "It's formatted as MS-DOS (FAT32). Choose another drive, or reformat it as ExFAT in Disk Utility." : "Choose another drive.",
                        buttons: [.ok])
         case .reservedNames(let drive):
-            DriveAlert(title: "Some file names may not work on \(q(drive)) because they contain characters like : or ?.",
-                       buttons: [.downloadAnyway, .cancel])
+            DriveAlert(title: "Some file names may not work on \(q(drive)).",
+                       message: "They contain characters like : or ?, which this drive's format can't store.", buttons: [.downloadAnyway, .cancel])
         case .spaceUnknown(let drive):
             DriveAlert(title: "Couldn't tell how much space is free on \(q(drive)).", buttons: [.downloadAnyway, .cancel])
         }

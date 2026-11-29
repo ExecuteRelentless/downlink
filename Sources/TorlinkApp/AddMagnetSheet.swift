@@ -29,7 +29,7 @@ struct AddMagnetSheet: View {
                 .foregroundStyle(valid || text.isEmpty ? Color.secondary : Color.orange)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Download to:")
+                Text("Download to:").accessibilityHidden(true)
                 DestinationPicker(destination: $destination)
             }
             HStack {

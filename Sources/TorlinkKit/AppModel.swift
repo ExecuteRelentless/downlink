@@ -115,6 +115,9 @@ public final class AppModel {
     /// Cached existence of finished items' files, checked off the main actor (D11).
     @ObservationIgnored private var existence: [String: (exists: Bool, at: ContinuousClock.Instant)] = [:]
     @ObservationIgnored private var existenceCheck: Task<Void, Never>?
+    /// Downloads with data on disk when the app restarted the engine, until when they may
+    /// read "Checking downloaded data…" (the engine re-hashes every piece first).
+    @ObservationIgnored private var verifyingUntil: [String: Date] = [:]
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         let settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
@@ -343,9 +346,10 @@ public final class AppModel {
         let missing = Set(result.finished.filter { !cachedExists($0) }.map(\.id))
         let missingFinal = Set(result.finished.filter { movedPath($0.id) != nil && !cachedExists($0) }.map(\.id))
         checkExistence(result.finished)
-        let rows = PlacementDecorator.apply(
+        var rows = PlacementDecorator.apply(
             TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing),
             ledger: ledger, mounted: mountedPaths, missingFinal: missingFinal)
+        markVerifying(&rows)
         driveRelocations(rows)
         if transfers != rows { transfers = rows }
         let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
@@ -529,6 +533,7 @@ public final class AppModel {
         if engineDir.standardizedFileURL == dir.standardizedFileURL, api != nil { return true }
         guard case .ready(let tools) = toolPhase else { return false }
         settings.lastEngineDir = dir
+        noteVerifying()
         await startEngine(tools)
         return api != nil
     }
@@ -604,6 +609,26 @@ public final class AppModel {
         return await Task.detached { (try? Data(contentsOf: file)).flatMap(TorrentMetaReader.read) }.value
     }
 
+    /// Before an app-initiated restart: every download with data on disk will be re-checked.
+    private func noteVerifying() {
+        let until = Date().addingTimeInterval(10 * 60)
+        for row in transfers where row.state == .downloading && row.progress > 0 { verifyingUntil[row.id] = until }
+    }
+
+    /// Until peers show up or ten minutes pass.
+    private func markVerifying(_ rows: inout [TransferRow]) {
+        guard !verifyingUntil.isEmpty else { return }
+        let now = Date()
+        for i in rows.indices {
+            guard let until = verifyingUntil[rows[i].id] else { continue }
+            if until < now || rows[i].peers > 0 || rows[i].state != .downloading {
+                verifyingUntil[rows[i].id] = nil
+            } else {
+                rows[i].verifying = true
+            }
+        }
+    }
+
     /// Exact checks once metadata is in: a failure pauses the item with a hold.
     private func runPostMetadataChecks() {
         for d in downloads where d.isActive && (d.totalBytes ?? 0) > 0 && !postChecking.contains(d.id) {
@@ -647,12 +672,18 @@ public final class AppModel {
         let findings = await holdFindings(id: row.id, name: row.name, total: row.totalBytes, progress: row.progress)
         guard let finding = findings.first else { return resumeClearingHold(row.id) }
         var alert = finding.alert
-        alert.buttons = (finding.hold.map { if case .noSpace = $0 { [.resumeAnyway] } else { [] } } ?? []) + [.elsewhere, .cancel]
+        let canMove = row.magnet != nil
+        alert.buttons = (finding.hold.map { if case .noSpace = $0 { [.resumeAnyway] } else { [] } } ?? [])
+            + (canMove ? [.elsewhere] : []) + [.cancel]
+        if canMove {
+            alert.message += (alert.message.isEmpty ? "" : "\n\n")
+                + "Download Somewhere Else deletes what has downloaded so far and starts again in the folder you choose."
+        }
         switch await ask(alert) {
         case (.resumeAnyway, _):
             resumeClearingHold(row.id)
         case (.elsewhere, let folder?):
-            guard let api, let magnet = row.magnet else { return }
+            guard let api, let magnet = row.magnet else { notice = "The download engine isn't running."; return }
             do {
                 try await api.control(id: row.id, action: .delete)
                 forget(row.id)
@@ -1020,6 +1051,7 @@ extension AppModel {
     private func applyVolumePlan(_ plan: VolumePlan) async {
         if plan.needsRestart {
             guard case .ready(let tools) = toolPhase else { return }
+            noteVerifying()
             await startEngine(tools)
             return
         }

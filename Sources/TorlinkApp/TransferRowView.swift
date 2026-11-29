@@ -41,7 +41,7 @@ struct TransferRowView: View {
 
     private var normalBody: some View {
         HStack(alignment: .center, spacing: 10) {
-            FileIcon(name: row.name, size: 36, caution: row.state.hasCaution)
+            FileIcon(name: row.name, size: 36, caution: row.needsAttention)
             // 16 + 13 + 16 + 13 pt of lines: the four have to fit 62 pt with no spacing.
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.name)
@@ -70,7 +70,7 @@ struct TransferRowView: View {
     /// The bar runs behind the name and status, the state colour at 30%.
     private var compactBody: some View {
         HStack(spacing: 6) {
-            FileIcon(name: row.name, size: 16, caution: row.state.hasCaution)
+            FileIcon(name: row.name, size: 16, caution: row.needsAttention)
             HStack(spacing: 8) {
                 Text(row.name)
                     .font(.system(size: 12))
@@ -108,8 +108,9 @@ struct TransferRowView: View {
     }
 
     private var statusStyle: AnyShapeStyle {
-        guard row.state == .failed else { return AnyShapeStyle(.secondary) }
-        return selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.red)
+        if selected, row.needsAttention { return AnyShapeStyle(Color.white) }
+        if row.state == .failed { return AnyShapeStyle(Color.red) }
+        return row.needsAttention ? AnyShapeStyle(Color(nsColor: .systemOrange)) : AnyShapeStyle(.secondary)
     }
 }
 

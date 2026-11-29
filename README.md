@@ -8,6 +8,17 @@ One Transmission-style list holds every transfer, downloading or finished, with 
 
 Sharing stays off by default: Resume and Resume All only restart paused or failed downloads, and a finished item is shared only through its Share button or menu item.
 
+## Drives
+
+Any folder Finder shows can take a download: the home disk, USB, SD and Thunderbolt drives, network shares, and online drives (iCloud Drive and the File Provider drives in `~/Library/CloudStorage`, such as Google Drive, OneDrive and Dropbox). The design is in [docs/drives-plan.md](docs/drives-plan.md).
+
+- **Where things go.** Settings keeps one default folder. Find Torrents' Download button (its arrow), the Open panel and the Open Magnet Link sheet each offer "Download to" with the five most recent other folders. A dropped `.torrent` or ⌘V uses the default.
+- **One engine folder.** torlnk takes its download folder at start, so a download to a different folder restarts the engine once. Downloads in flight then re-check the data already on disk ("Checking downloaded data…") before they carry on, which can take minutes for large items on a slow drive. Items keep the folder they were added with.
+- **Checks.** Adding refuses a read-only drive (NTFS is read-only on a Mac), too little space (200 MB is kept free, and other downloads on the drive count), and a file bigger than the drive can hold (4 GB on FAT32). It warns, with Download Anyway, about names FAT and exFAT can't store and about a share that doesn't report free space. Once the engine has the file list it checks again and pauses the item if it won't fit.
+- **Online drives are staged.** They download into `Staging` in the app's state folder, stop sharing as soon as they finish, and then move into the chosen folder (a clash gets "Name 2"). They are never shared from there. A failed move keeps the files in `Staging` and offers Try Again.
+- **Drives that go away.** Ejecting pauses that drive's downloads so Finder can finish (Transfers > Pause Downloads on "Drive" is the reliable way). Unplugging pauses them with a banner, and they carry on when the same drive comes back, even at a new path. At every engine start, items on a missing drive are set paused first, so nothing is ever written to the boot disk in their place.
+- **Permissions.** Right after a folder is chosen, the app creates it and writes and deletes a test file, so any macOS privacy prompt appears then and names the app; the engine runs as its child. Ad-hoc builds re-prompt after each rebuild. If macOS refuses, the alert links to System Settings > Privacy & Security > Files and Folders.
+
 ## Build
 
 Needs Xcode's Swift toolchain (Swift 6), nothing else. There is no Xcode project; open `Package.swift` in Xcode to edit.
@@ -36,14 +47,15 @@ npm rebuild node-datachannel   # in "$(npm root -g)/torlnk"; best effort
 
 - Engine state: `~/Library/Application Support/<bundle id>/engine` (passed to torlnk as `TORLINK_STATE_DIR`), plus `engine.pid` beside it. Never torlink's own `~/Library/Application Support/torlink`.
 - Downloads: `~/Downloads/torlink` unless changed in Settings.
+- Drives: `destinations.json` (where each item was asked to go, and why the app paused it) and `Staging/` beside `engine/`.
 - `TORLINK_MAC_STATE_DIR` and `TORLINK_MAC_DOWNLOAD_DIR` override both, for verification runs.
 
 ## Testing
 
 `swift test` runs headless; it never opens a window and never touches `~/Downloads` or the app's real state.
 
-- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/TorlinkKitTests/Fixtures`), `ToolLocator` on fake install trees, `SearchRunner` against `fake-torlnk.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic.
-- **Engine tests** start a real `torlnk serve` in temp dirs (no network: torlink only builds its torrent client on the first successful add). They skip themselves when torlnk isn't installed. Set `TORLINK_MAC_TEST_TORLNK=/path/to/torlnk` to run them against a different torlnk, say the newest npm release installed into a temp prefix; its node is found beside it or the usual way.
+- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/TorlinkKitTests/Fixtures`), `ToolLocator` on fake install trees, `SearchRunner` against `fake-torlnk.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic, and the drives logic (classifier, checks, bencode reader, staging, relocation in temp dirs, volume planner and state-file edits). No test mounts a disk or touches `/Volumes`, `~/Library/CloudStorage` or iCloud.
+- **Engine tests** start a real `torlnk serve` in temp dirs (no network: torlink only builds its torrent client on the first successful add). They include an engine restart with a new folder and the launch repair of an item on a missing drive. They skip themselves when torlnk isn't installed. Set `TORLINK_MAC_TEST_TORLNK=/path/to/torlnk` to run them against a different torlnk, say the newest npm release installed into a temp prefix; its node is found beside it or the usual way.
 - **Network tier**, off by default: `TORLINK_NETWORK_TESTS=1 swift test --filter NetworkTierTests`. It does one live search and downloads part of Big Buck Bunny into a temp dir, then deletes it. It can raise the macOS firewall or local-network prompt, so run it only when you mean to.
 
 After any test run, `pgrep -fl "torlnk.*serve|cli.cjs serve"` should print nothing.
