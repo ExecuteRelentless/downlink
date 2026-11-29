@@ -37,16 +37,37 @@ public final class AppModel {
     public var category: SearchCategory = .all
     public private(set) var searchPhase: SearchPhase = .idle
 
+    public private(set) var downloads: [DownloadRow] = []
+    public private(set) var finished: [FinishedRow] = []
+    public private(set) var sharingCount = 0
+    /// Bytes per second across every finished item being shared.
+    public private(set) var uploadRate = 0.0
+    /// A short message about the last action ("Already in your list"), cleared by the view.
+    public var notice: String?
+    /// Ids added this session but not yet in a snapshot, so the Download button flips at once.
+    public private(set) var pendingIds: Set<String> = []
+
+    /// Set by the window: polling backs off while it is hidden.
+    public var windowVisible = true {
+        didSet { if windowVisible && !oldValue { refreshSoon() } }
+    }
+
     @ObservationIgnored private var searchRunner: SearchRunner?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var engine: EngineProcess?
     @ObservationIgnored private var engineEvents: Task<Void, Never>?
     @ObservationIgnored private(set) var api: TorlinkAPI?
     @ObservationIgnored private var restartedAutomatically = false
+    @ObservationIgnored private let stateReader: StateFileReader
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
+    @ObservationIgnored private var previousUploaded: [String: Int64] = [:]
+    @ObservationIgnored private var knownSizes: [String: Int64] = [:]
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         self.environment = environment
         self.settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
+        self.stateReader = StateFileReader(stateDir: environment.engineStateDir)
     }
 
     // MARK: Tools
@@ -86,6 +107,7 @@ public final class AppModel {
         do {
             api = TorlinkAPI(endpoint: try await engine.start())
             enginePhase = .running
+            refreshSoon()
         } catch {
             enginePhase = .failed(
                 message: "The download engine didn't start.", stderrTail: await engine.stderrTail)
@@ -117,6 +139,8 @@ public final class AppModel {
     }
 
     private func stopEngine() async {
+        pollTask?.cancel()
+        pollTask = nil
         engineEvents?.cancel()
         engineEvents = nil
         api = nil
@@ -129,6 +153,112 @@ public final class AppModel {
     public func shutdown() async {
         cancelSearch()
         await stopEngine()
+    }
+
+    // MARK: Polling
+
+    /// Poll now, then keep polling at PollPolicy's pace until nothing is active.
+    public func refreshSoon() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let snapshot = await self.refresh(),
+                      let interval = PollPolicy.interval(snapshot, windowVisible: self.windowVisible) else { return }
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    @discardableResult
+    private func refresh() async -> Snapshot? {
+        guard let api, let snapshot = try? await api.downloads() else { return nil }
+        let now = ContinuousClock.now
+        let elapsed = lastPoll.map { (now - $0) / .seconds(1) } ?? 0
+        lastPoll = now
+        let result = TransferMerger.merge(MergeInput(
+            snapshot: snapshot, queue: stateReader.queue(), history: stateReader.history(),
+            knownSizes: knownSizes, previousUploaded: previousUploaded, elapsed: elapsed))
+        previousUploaded = result.uploaded
+        if downloads != result.downloads { downloads = result.downloads }
+        if finished != result.finished { finished = result.finished }
+        sharingCount = result.sharingCount
+        uploadRate = result.uploadRate
+        pendingIds.subtract(result.downloads.map(\.id) + result.finished.map(\.id))
+        return snapshot
+    }
+
+    // MARK: Downloads
+
+    public var activeDownloadCount: Int { downloads.filter(\.isActive).count }
+
+    /// True once the engine knows this info hash (or it was just added).
+    public func isKnown(_ id: String) -> Bool {
+        let id = id.lowercased()
+        return pendingIds.contains(id) || downloads.contains { $0.id == id } || finished.contains { $0.id == id }
+    }
+
+    /// The seed limit every add carries: "1s" unless the user keeps sharing.
+    var addSeedTime: String? { settings.keepSharing ? nil : "1s" }
+
+    public func download(_ result: SearchResult) {
+        if result.sizeBytes > 0 { knownSizes[result.id] = result.sizeBytes }
+        add(id: result.id) { api, seedTime in try await api.add(magnet: result.magnet, seedTime: seedTime) }
+    }
+
+    /// Adds `perform`'s torrent, marking `id` (when known up front) as added straight away.
+    func add(id: String?, _ perform: @escaping @Sendable (TorlinkAPI, String?) async throws -> AddOutcome) {
+        guard let api else { notice = "The download engine isn't running."; return }
+        if let id { pendingIds.insert(id) }
+        let seedTime = addSeedTime
+        Task {
+            do {
+                if try await perform(api, seedTime) == .duplicate { notice = "Already in your list" }
+            } catch {
+                if let id { pendingIds.remove(id) }
+                notice = Self.describe(error)
+            }
+            refreshSoon()
+        }
+    }
+
+    public func pause(_ id: String) { control(id, .pause) }
+    public func resume(_ id: String) { control(id, .resume) }
+    /// Forget the download; partial files stay on disk.
+    public func remove(_ id: String) { control(id, .remove) }
+    /// Forget it and delete its files.
+    public func deleteFiles(_ id: String) { control(id, .delete) }
+
+    /// torlink has no retry action and re-adding a failed id is a duplicate, so retry is
+    /// remove followed by add with the magnet from queue.json.
+    public func retry(_ row: DownloadRow) {
+        guard let api, let magnet = row.magnet else { return }
+        let seedTime = addSeedTime
+        Task {
+            do {
+                try await api.control(id: row.id, action: .remove)
+                try await api.add(magnet: magnet, seedTime: seedTime)
+            } catch {
+                notice = Self.describe(error)
+            }
+            refreshSoon()
+        }
+    }
+
+    func control(_ id: String, _ action: ControlAction) {
+        guard let api else { return }
+        Task {
+            do { try await api.control(id: id, action: action) } catch { notice = Self.describe(error) }
+            refreshSoon()
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case APIError.badRequest(let message): message.prefix(1).uppercased() + message.dropFirst()
+        case APIError.notFound: "That item is no longer in the list."
+        case APIError.unauthorized: "The download engine refused the request."
+        default: error.localizedDescription
+        }
     }
 
     // MARK: Search

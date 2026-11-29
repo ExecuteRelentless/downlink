@@ -1,0 +1,20 @@
+[
+  {
+    "id": "4444444444444444444444444444444444444444",
+    "name": "Sintel",
+    "sizeBytes": 129241752,
+    "magnet": "magnet:?xt=urn:btih:4444444444444444444444444444444444444444",
+    "dir": "/tmp/torlink-fixture/downloads",
+    "completedAt": 1764300000000,
+    "seedTimeMs": 0
+  },
+  {
+    "id": "5555555555555555555555555555555555555555",
+    "name": "Tears of Steel",
+    "source": "yts",
+    "sizeBytes": 5000000000,
+    "magnet": "magnet:?xt=urn:btih:5555555555555555555555555555555555555555",
+    "dir": "/tmp/torlink-fixture/downloads",
+    "completedAt": 1764200000000
+  }
+]

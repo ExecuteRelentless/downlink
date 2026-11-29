@@ -17,6 +17,34 @@ public struct Health: Decodable, Sendable {
     public var version: String
 }
 
+public enum AddOutcome: String, Sendable, Equatable {
+    case added, duplicate
+}
+
+public enum ControlAction: String, Sendable {
+    case pause, resume, remove, delete
+    case startSeed = "start-seed"
+    case stopSeed = "stop-seed"
+}
+
+/// A per-torrent seed limit for `control seed-time`.
+public enum SeedLimit: Sendable, Equatable {
+    /// A duration in torlink's grammar, e.g. "1s".
+    case after(String)
+    /// Never stop seeding this one (`seedTime: 0`).
+    case never
+    /// Drop the torrent's own limit (`seedTime: ""`).
+    case clear
+
+    var json: Any {
+        switch self {
+        case .after(let duration): duration
+        case .never: 0
+        case .clear: ""
+        }
+    }
+}
+
 public enum APIError: Error, Equatable {
     case unauthorized
     case badRequest(String)
@@ -45,6 +73,39 @@ public struct TorlinkAPI: Sendable {
 
     public func health(timeout: TimeInterval = 10) async throws -> Health {
         try JSONDecoder().decode(Health.self, from: try await send("GET", "/health", timeout: timeout))
+    }
+
+    public func downloads() async throws -> Snapshot {
+        try Snapshot.decode(try await send("GET", "/downloads"))
+    }
+
+    /// `seedTime` is a duration ("1s") for this torrent's own seed limit, or nil to inherit.
+    @discardableResult
+    public func add(magnet: String, seedTime: String?) async throws -> AddOutcome {
+        var body: [String: Any] = ["magnet": magnet]
+        if let seedTime { body["seedTime"] = seedTime }
+        return try outcome(try await send("POST", "/add", json: body))
+    }
+
+    /// Posts the .torrent's bytes as base64; serve never reads local paths from a caller.
+    @discardableResult
+    public func add(torrent: Data, seedTime: String?) async throws -> AddOutcome {
+        var body: [String: Any] = ["torrent": torrent.base64EncodedString()]
+        if let seedTime { body["seedTime"] = seedTime }
+        return try outcome(try await send("POST", "/add", json: body))
+    }
+
+    public func control(id: String, action: ControlAction) async throws {
+        _ = try await send("POST", "/control", json: ["id": id, "action": action.rawValue])
+    }
+
+    public func setSeedTime(id: String, _ limit: SeedLimit) async throws {
+        _ = try await send("POST", "/control", json: ["id": id, "action": "seed-time", "seedTime": limit.json])
+    }
+
+    private func outcome(_ data: Data) throws -> AddOutcome {
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (object?["outcome"] as? String).flatMap(AddOutcome.init(rawValue:)) ?? .added
     }
 
     func send(

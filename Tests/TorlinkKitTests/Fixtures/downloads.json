@@ -1,0 +1,13 @@
+{
+  "downloads": [
+    { "id": "a9df29de659e590a8ad3cb084407be38ec2ce4f2", "name": "Big Buck Bunny (2008) 720p Bluray nHD x264-NhaNc3", "status": "downloading", "progress": 42, "peers": 11, "speed": 3250585, "seedTimeMs": 1000 },
+    { "id": "1111111111111111111111111111111111111111", "name": "Waiting One", "status": "queued", "progress": 0, "peers": 0, "speed": 0 },
+    { "id": "2222222222222222222222222222222222222222", "name": "Broken One", "status": "failed", "progress": 7, "peers": 0, "speed": 0 },
+    { "id": "3333333333333333333333333333333333333333", "name": "From The Future", "status": "verifying", "progress": 0, "peers": 0, "speed": 0 }
+  ],
+  "seeds": [
+    { "id": "4444444444444444444444444444444444444444", "name": "Sintel", "status": "seeding", "peers": 3, "uploaded": 12582912, "seedTimeMs": 0, "seedUntil": null },
+    { "id": "5555555555555555555555555555555555555555", "name": "Tears of Steel", "status": "paused", "peers": 0, "uploaded": 0 }
+  ],
+  "network": { "interface": null, "address": null, "online": true, "peerPort": 51413, "incoming": 2 }
+}

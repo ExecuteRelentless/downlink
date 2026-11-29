@@ -202,6 +202,28 @@ private struct ResultsTable: View {
                 Text(Format.relative(r.added)).foregroundStyle(.secondary).monospacedDigit()
             }
             .width(min: 70, ideal: 90)
+            TableColumn("") { r in
+                DownloadButton(result: r)
+            }
+            .width(96)
+        }
+    }
+}
+
+private struct DownloadButton: View {
+    @Environment(AppModel.self) private var model
+    let result: SearchResult
+
+    var body: some View {
+        if model.isKnown(result.id) {
+            Label("Added", systemImage: "checkmark")
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("\(result.name) is in your list")
+        } else {
+            Button("Download") { model.download(result) }
+                .controlSize(.small)
+                .disabled(model.enginePhase != .running)
+                .accessibilityLabel("Download \(result.name)")
         }
     }
 }

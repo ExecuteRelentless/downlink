@@ -5,15 +5,22 @@ import TorlinkKit
 /// The installed torlnk, found the way the app finds it (no login-shell probe). Engine tests
 /// skip themselves when it is not there.
 enum InstalledTools {
+    /// `TORLINK_MAC_TEST_TORLNK=<path>` runs the engine tests against that torlnk (say, the
+    /// newest npm release installed into a temp prefix) instead of the one ToolLocator finds.
+    static var testOverride: URL? {
+        ProcessInfo.processInfo.environment["TORLINK_MAC_TEST_TORLNK"].map(URL.init(fileURLWithPath:))
+    }
+
     /// Cheap synchronous check for the suite trait; the tests resolve the real Tools async.
     static var available: Bool {
-        ToolLocator.defaultSystemDirs.contains {
-            FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("torlnk").path)
-        }
+        let candidates = testOverride.map { [$0] }
+            ?? ToolLocator.defaultSystemDirs.map { $0.appendingPathComponent("torlnk") }
+        return candidates.contains { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
     static func tools() async throws -> Tools {
-        let status = await ToolLocator.locate(home: FileManager.default.homeDirectoryForCurrentUser, shellProbe: nil)
+        let status = await ToolLocator.locate(
+            home: FileManager.default.homeDirectoryForCurrentUser, override: testOverride, shellProbe: nil)
         guard case .ready(let tools) = status else { throw ToolsUnavailable(status: status) }
         return tools
     }

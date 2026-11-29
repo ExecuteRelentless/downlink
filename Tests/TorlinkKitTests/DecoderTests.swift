@@ -44,3 +44,50 @@ import TorlinkKit
         #expect(doc.sources["eztv"]?.error == "timed out after 20s")
     }
 }
+
+@Suite struct EngineDocumentDecoding {
+    @Test func decodesTheDownloadsSnapshot() throws {
+        let snap = try Snapshot.decode(Fixture.data("downloads.json"))
+        #expect(snap.downloads.count == 4)
+        let bunny = snap.downloads[0]
+        #expect(bunny.status == .downloading)
+        #expect(bunny.progress == 42)
+        #expect(bunny.speed == 3_250_585)
+        #expect(bunny.peers == 11)
+        #expect(snap.downloads[1].status == .queued)
+        #expect(snap.downloads[3].status == .unknown)
+        #expect(snap.seeds.map(\.status) == [.seeding, .paused])
+        #expect(snap.seeds[0].uploaded == 12_582_912)
+        #expect(snap.network?.peerPort == 51413)
+    }
+
+    @Test func decodesQueueAndHistoryStateFiles() throws {
+        let queue = StateFiles.decodeQueue(try Fixture.data("queue.json"))
+        #expect(queue.map(\.id) == ["a9df29de659e590a8ad3cb084407be38ec2ce4f2", "2222222222222222222222222222222222222222"])
+        #expect(queue[0].totalBytes == 219_538_056)
+        #expect(queue[1].error == "Cannot add duplicate torrent")
+
+        let history = StateFiles.decodeHistory(try Fixture.data("history.json"))
+        #expect(history.count == 2)
+        #expect(history[0].dir == "/tmp/torlink-fixture/downloads")
+        #expect(history[0].sizeBytes == 129_241_752)
+        #expect(history[1].completedAt == 1_764_200_000_000)
+    }
+
+    @Test func aMissingOrCorruptStateFileReadsAsEmpty() throws {
+        #expect(StateFiles.decodeHistory(Data("not json".utf8)).isEmpty)
+        #expect(StateFiles.decodeQueue(Data("{}".utf8)).isEmpty)
+    }
+
+    @Test func theReaderPicksUpRewrittenFiles() throws {
+        let dir = try TempDir()
+        let reader = StateFileReader(stateDir: dir.url)
+        #expect(reader.history().isEmpty)
+        try dir.file("data/history.json", String(decoding: Fixture.data("history.json"), as: UTF8.self))
+        #expect(reader.history().count == 2)
+        // torlink writes atomically (temp file + rename), so the reader must notice a new file.
+        try dir.file("data/history.json.tmp", "[]")
+        _ = try FileManager.default.replaceItemAt(dir.path("data/history.json"), withItemAt: dir.path("data/history.json.tmp"))
+        #expect(reader.history().isEmpty)
+    }
+}

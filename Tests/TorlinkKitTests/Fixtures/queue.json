@@ -1,0 +1,32 @@
+[
+  {
+    "id": "a9df29de659e590a8ad3cb084407be38ec2ce4f2",
+    "name": "Big Buck Bunny (2008) 720p Bluray nHD x264-NhaNc3",
+    "source": "tpb-movies",
+    "magnet": "magnet:?xt=urn:btih:a9df29de659e590a8ad3cb084407be38ec2ce4f2&dn=Big%20Buck%20Bunny",
+    "dir": "/tmp/torlink-fixture/downloads",
+    "status": "downloading",
+    "progress": 40,
+    "totalBytes": 219538056,
+    "downloadedBytes": 87815222,
+    "speed": 0,
+    "peers": 0,
+    "addedAt": 1764350000000,
+    "seedTimeMs": 1000
+  },
+  {
+    "id": "2222222222222222222222222222222222222222",
+    "name": "Broken One",
+    "magnet": "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+    "dir": "/tmp/torlink-fixture/downloads",
+    "status": "failed",
+    "progress": 7,
+    "totalBytes": 0,
+    "downloadedBytes": 0,
+    "speed": 0,
+    "peers": 0,
+    "error": "Cannot add duplicate torrent",
+    "addedAt": 1764340000000
+  },
+  { "name": "no id, dropped" }
+]

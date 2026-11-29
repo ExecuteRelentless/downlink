@@ -2,7 +2,7 @@ import SwiftUI
 import TorlinkKit
 
 enum Pane: Hashable {
-    case search
+    case search, downloads
 }
 
 struct RootView: View {
@@ -28,11 +28,40 @@ struct RootView: View {
         NavigationSplitView {
             List(selection: $pane) {
                 Label("Search", systemImage: "magnifyingglass").tag(Pane.search)
+                Label("Downloads", systemImage: "arrow.down.circle").tag(Pane.downloads)
+                    .badge(model.downloads.count)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
         } detail: {
             switch pane ?? .search {
             case .search: SearchView()
+            case .downloads: DownloadsView()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { NoticeBar() }
+    }
+}
+
+/// The result of the last action, when it needs saying ("Already in your list").
+private struct NoticeBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let notice = model.notice {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                Text(notice).lineLimit(2)
+                Spacer()
+                Button("OK") { model.notice = nil }.buttonStyle(.link)
+            }
+            .font(.callout)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.bar)
+            .overlay(alignment: .top) { Divider() }
+            .task(id: notice) {
+                try? await Task.sleep(for: .seconds(5))
+                if model.notice == notice { model.notice = nil }
             }
         }
     }
