@@ -4,7 +4,7 @@ import TorlinkKit
 
 /// One calm screen per missing or outdated tool.
 struct SetupView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     let status: ToolStatus
 
     var body: some View {
@@ -130,7 +130,7 @@ struct CopyableCommand: View {
 }
 
 struct EngineFailedView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     let message: String
     let stderrTail: String
     @State private var showDetails = false

@@ -1,40 +1,52 @@
 import SwiftUI
+import TorlinkKit
 
-/// The "…" menu at the end of a list row; the same items also form its context menu.
-struct RowActionsMenu<Items: View>: View {
-    let name: String
-    @ViewBuilder let items: () -> Items
-
-    var body: some View {
-        Menu(content: items) {
-            Image(systemName: "ellipsis.circle")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("More actions for \(name)")
-    }
-}
-
-/// A thin determinate bar. The fill eases between torlink's whole-percent steps so a large
+/// A flat determinate bar. The fill eases between torlink's whole-percent steps so a large
 /// file doesn't look frozen between them; with Reduce Motion it jumps.
 struct ProgressBar: View {
     var fraction: Double
     var fill: Color
+    var height: CGFloat = 12
+    /// On a selected row the bar sits on the accent colour, so it turns white.
+    var onSelection = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule()
-                    .fill(fill)
-                    .frame(width: max(fraction > 0 ? 4 : 0, geo.size.width * min(max(fraction, 0), 1)))
+                shape.fill(onSelection ? AnyShapeStyle(Color.white.opacity(0.25)) : AnyShapeStyle(.quaternary))
+                shape
+                    .fill(onSelection ? Color.white : fill)
+                    .frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
         }
-        .frame(height: 5)
+        .frame(height: height)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5) }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: fraction)
         .accessibilityElement()
+        .accessibilityLabel("Progress")
         .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
     }
+}
+
+extension TransferState {
+    /// System colours, so light and dark are native.
+    var barColor: Color {
+        switch self {
+        case .downloading: Color(nsColor: .systemBlue)
+        case .queued: Color(nsColor: .systemBlue).opacity(0.45)
+        case .seeding: Color(nsColor: .systemGreen)
+        case .paused, .finished, .failed, .missing: Color(nsColor: .systemGray)
+        case .unknown: Color(nsColor: .systemYellow)
+        }
+    }
+
+    var hasCaution: Bool { self == .failed || self == .missing }
+}
+
+extension TransferRow {
+    /// Seeding, finished and missing items fill the bar.
+    var barFraction: Double { [.seeding, .finished, .missing].contains(state) ? 1 : fraction }
 }

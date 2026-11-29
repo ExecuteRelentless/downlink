@@ -3,7 +3,7 @@ import SwiftUI
 import TorlinkKit
 
 struct AddMagnetSheet: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
 

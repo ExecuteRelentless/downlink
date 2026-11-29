@@ -2,7 +2,7 @@ import SwiftUI
 import TorlinkKit
 
 struct SearchView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     @State private var sortOrder: [KeyPathComparator<SearchResult>] = []
     @FocusState private var fieldFocused: Bool
 
@@ -29,7 +29,6 @@ struct SearchView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationTitle("Search")
         .onAppear { fieldFocused = true }
         .onChange(of: model.category) {
             if case .idle = model.searchPhase { return }
@@ -113,7 +112,7 @@ private struct SearchField: View {
 }
 
 private struct SearchStatusLine: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     @State private var showSources = false
 
     var body: some View {
@@ -207,7 +206,7 @@ private struct ResultsTable: View {
 }
 
 private struct DownloadButton: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     let result: SearchResult
 
     var body: some View {

@@ -3,10 +3,29 @@ import TorlinkKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel(environment: .live(bundleID: Bundle.main.bundleIdentifier))
+    let model = AppModel.shared
 
-    /// Closing the window quits: no hidden seeding with nothing on screen.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// The main window, handed over by `WindowAccessor`. Closing it quits even with the search
+    /// or inspector window still open: no hidden seeding with nothing on screen.
+    private weak var mainWindow: NSWindow?
+    private var closeObserver: NSObjectProtocol?
+    /// A quit is under way; a close it causes must not start a second one.
+    private var quitting = false
+
+    func adoptMainWindow(_ window: NSWindow) {
+        guard window !== mainWindow else { return }
+        mainWindow = window
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard self?.quitting == false else { return }
+                // After the close finishes, so a cancelled quit sees the window gone and reopens it.
+                Task { @MainActor in NSApp.terminate(nil) }
+            }
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Poll slower while no window can be seen (minimised, hidden, covered).
@@ -23,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenWindow: (() -> Void)?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !quitting else { return .terminateLater }
         if model.activeDownloadCount > 0 {
             let alert = NSAlert()
             alert.messageText = "Quit Torlink?"
@@ -30,10 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else {
-                if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { reopenWindow?() }
+                if mainWindow?.isVisible != true { reopenWindow?() }
                 return .terminateCancel
             }
         }
+        quitting = true
         Task {
             await model.shutdown()
             sender.reply(toApplicationShouldTerminate: true)

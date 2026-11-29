@@ -3,7 +3,7 @@ import TorlinkKit
 
 /// A quiet toolbar offer when npm has a newer torlink. New search sources arrive this way.
 struct UpdateButton: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
     let version: SemVer
     @State private var open = false
 

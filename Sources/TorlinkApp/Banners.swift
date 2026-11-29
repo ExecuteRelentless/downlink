@@ -1,0 +1,68 @@
+import SwiftUI
+import TorlinkKit
+
+/// The strips between the filter bar and the list.
+struct Banners: View {
+    @Environment(\.appModel) private var model
+
+    var body: some View {
+        if model.showRecoveredBanner { RecoveredBanner() }
+        if let version = model.untestedTorlnk {
+            Text("Untested torlink version \(version.description): newer than this app was built for. It still runs; report anything odd.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .background(.yellow.opacity(0.12))
+                .overlay(alignment: .bottom) { Divider() }
+        }
+    }
+}
+
+private struct RecoveredBanner: View {
+    @Environment(\.appModel) private var model
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text("Torlink didn't shut down cleanly last time, so every download is paused. Resume the ones you want.")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Dismiss") { model.showRecoveredBanner = false }
+                .buttonStyle(.link)
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.10))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// The result of the last action, when it needs saying ("Already in your list").
+struct NoticeBar: View {
+    @Environment(\.appModel) private var model
+
+    var body: some View {
+        if let notice = model.notice {
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(notice).lineLimit(2)
+                Spacer()
+                Button("OK") { model.notice = nil }.buttonStyle(.link)
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.bar)
+            .overlay(alignment: .top) { Divider() }
+            .task(id: notice) {
+                try? await Task.sleep(for: .seconds(5))
+                if model.notice == notice { model.notice = nil }
+            }
+        }
+    }
+}

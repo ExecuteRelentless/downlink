@@ -1,0 +1,123 @@
+import AppKit
+import Observation
+import SwiftUI
+import TorlinkKit
+import UniformTypeIdentifiers
+
+enum InspectorTab: String, CaseIterable {
+    case general, activity
+}
+
+/// A confirmation waiting on the user before Remove or Remove and Delete runs.
+struct PendingRemoval {
+    let prompt: Prompt
+    let ids: Set<String>
+    let deleteFiles: Bool
+}
+
+struct AddRequest: Identifiable {
+    let id = UUID()
+    let prefill: String
+}
+
+/// What the main window shows and has selected. The toolbar, menus, inspector and status bar
+/// all act on it, and it lives as long as the app because the main window is a single
+/// `Window` scene.
+@MainActor @Observable
+final class MainWindowState {
+    static let shared = MainWindowState()
+
+    var selection: Set<String> = []
+    var filter: TransferFilter = .all
+    var filterText = ""
+    var addSheet: AddRequest?
+    var pendingRemoval: PendingRemoval?
+    var quickLookURL: URL?
+    var inspectorTab: InspectorTab = .general
+    /// Kept by the inspector window itself, so the toggle knows which way to go.
+    var inspectorOpen = false
+    /// Bumped to move focus to the filter field.
+    var filterFocusRequest = 0
+
+    func selectedRows(_ model: AppModel) -> [TransferRow] {
+        model.transfers.filter { selection.contains($0.id) }
+    }
+
+    // MARK: Adding
+
+    func openMagnetSheet() {
+        addSheet = AddRequest(prefill: AddMagnetSheet.clipboardMagnet() ?? "")
+    }
+
+    func chooseTorrentFiles(_ model: AppModel) {
+        let panel = NSOpenPanel()
+        panel.title = "Open Torrent File"
+        panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        panel.urls.forEach(model.addTorrentFile)
+    }
+
+    // MARK: Removing
+
+    /// Removes at once unless `TransferActions.removePrompt` says to ask first.
+    func requestRemoval(of ids: Set<String>, deleteFiles: Bool, _ model: AppModel) {
+        let rows = model.transfers.filter { ids.contains($0.id) }
+        guard !rows.isEmpty else { return }
+        if let prompt = TransferActions.removePrompt(rows: rows, deleteFiles: deleteFiles) {
+            pendingRemoval = PendingRemoval(prompt: prompt, ids: ids, deleteFiles: deleteFiles)
+        } else {
+            remove(ids, deleteFiles: deleteFiles, model)
+        }
+    }
+
+    func remove(_ ids: Set<String>, deleteFiles: Bool, _ model: AppModel) {
+        model.apply(deleteFiles ? .delete : .remove, to: ids)
+        selection.subtract(ids)
+    }
+
+    // MARK: Files
+
+    func reveal(_ row: TransferRow, _ model: AppModel) {
+        switch model.locate(row) {
+        case .file(let url), .folder(let url, _): NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .missing: NSWorkspace.shared.open(model.folder(for: row))
+        }
+    }
+
+    /// A file opens; a folder opens its largest video or audio file, or the folder itself.
+    func open(_ row: TransferRow, _ model: AppModel) {
+        switch model.locate(row) {
+        case .file(let url): NSWorkspace.shared.open(url)
+        case .folder(let url, let media): NSWorkspace.shared.open(media ?? url)
+        case .missing: reveal(row, model)
+        }
+    }
+
+    static func isOpenable(_ row: TransferRow) -> Bool { row.state == .finished || row.state == .seeding }
+
+    /// The item Quick Look shows: the first selected finished item that is on disk.
+    func quickLookTarget(_ model: AppModel) -> URL? {
+        for row in selectedRows(model) where Self.isOpenable(row) {
+            switch model.locate(row) {
+            case .file(let url), .folder(let url, _): return url
+            case .missing: continue
+            }
+        }
+        return nil
+    }
+
+    func toggleQuickLook(_ model: AppModel) {
+        quickLookURL = quickLookURL == nil ? quickLookTarget(model) : nil
+    }
+
+    // MARK: Pasteboard
+
+    static func magnet(_ row: TransferRow) -> String { row.magnet ?? "magnet:?xt=urn:btih:\(row.id)" }
+
+    func copy(_ text: [String]) {
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text.joined(separator: "\n"), forType: .string)
+    }
+}

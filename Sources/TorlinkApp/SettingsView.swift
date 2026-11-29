@@ -3,7 +3,7 @@ import SwiftUI
 import TorlinkKit
 
 struct SettingsView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(\.appModel) private var model
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
