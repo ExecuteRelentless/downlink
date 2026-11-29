@@ -78,6 +78,21 @@ public enum DestinationText {
     }
 
     public static func quoted(_ name: String) -> String { "\u{201C}\(name)\u{201D}" }
+
+    /// After "Pause Downloads on <drive>": what was paused, or what is still finishing and must
+    /// be left to finish before the drive is ejected.
+    private static func downloads(_ n: Int) -> String { n == 1 ? "1 download" : "\(n) downloads" }
+
+    public static func ejectNotice(paused: Int, finishing: Int, stoppedSharing: Bool, drive: String) -> String {
+        let on = "on \(quoted(drive))"
+        if finishing > 0 {
+            let lead = paused > 0 ? "Paused \(downloads(paused)) \(on). " : ""
+            let rest = finishing == 1 ? "1 download \(paused > 0 ? "there" : on) is finishing." : "\(finishing) downloads \(paused > 0 ? "there" : on) are finishing."
+            return lead + rest + " Eject it once \(finishing == 1 ? "that shows" : "they show") Finished."
+        }
+        let what = paused > 0 ? "Paused \(downloads(paused))" : (stoppedSharing ? "Stopped sharing" : "Nothing to pause")
+        return "\(what) \(on). You can eject it now."
+    }
 }
 
 extension String {

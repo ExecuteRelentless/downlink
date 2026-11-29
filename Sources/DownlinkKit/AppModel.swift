@@ -1250,15 +1250,11 @@ extension AppModel {
     }
 
     /// The app came back to the front: a mount or unmount may have been missed.
+    /// Also retries a resume that didn't go through for a drive that is still mounted. Like a
+    /// launch, a pause for eject stands while its drive is there.
     public func rescanVolumes() async {
-        let before = Set(mountedPaths)
         let mounted = await scanVolumes()
-        for volume in mounted where !before.contains(volume.mountPath) && !before.isEmpty {
-            await applyVolumePlan(VolumePlanner.onMount(volume, items: volumeItems(), ledger: ledger))
-        }
-        for path in before.subtracting(mounted.map(\.mountPath)) {
-            await applyVolumePlan(VolumePlanner.onUnmount(mountPath: path, items: volumeItems(), ledger: ledger, ejecting: false))
-        }
+        await applyVolumePlan(VolumePlanner.launchPlan(items: volumeItems(), ledger: ledger, mounted: mounted))
     }
 
     /// A rebase or a failed item to repair needs the engine stopped: restart, and launch
@@ -1274,17 +1270,26 @@ extension AppModel {
             ledger = plan.ledger
             saveLedger()
         }
-        guard let api else { return }
-        for id in plan.pause { try? await api.control(id: id, action: .pause) }
-        for id in plan.stopSeeding { try? await api.control(id: id, action: .stopSeed) }
-        for id in plan.resume { try? await api.control(id: id, action: .resume) }
-        for id in plan.startSeeding { try? await api.control(id: id, action: .startSeed) }
+        // A resume that didn't go through (no engine right now, or the call failed) gets its hold
+        // back, so the next rescan or launch resumes it instead of leaving it paused for good.
+        var failed = plan.resume.union(plan.startSeeding)
+        if let api {
+            for id in plan.pause { try? await api.control(id: id, action: .pause) }
+            for id in plan.stopSeeding { try? await api.control(id: id, action: .stopSeed) }
+            for id in plan.resume where (try? await api.control(id: id, action: .resume)) != nil { failed.remove(id) }
+            for id in plan.startSeeding where (try? await api.control(id: id, action: .startSeed)) != nil { failed.remove(id) }
+        }
+        if !failed.isEmpty {
+            ledger = plan.restoringHolds(failed: failed, onto: ledger)
+            saveLedger()
+        }
     }
 
     func volumeItems() -> [VolumeItem] {
         transfers.compactMap { row in
             guard let dir = ledger[row.id]?.engineDir ?? row.dir else { return nil }
             let state: VolumeItem.State = switch row.state {
+            case .downloading where row.hasAllBytes: .finishing
             case .downloading, .queued: .active
             case .paused, .unknown: .paused
             case .failed: .failed
@@ -1326,11 +1331,12 @@ extension AppModel {
     /// The reliable way to eject: pause everything on the drive with a hold, then say so.
     public func pauseDownloads(on drive: Drive) {
         let plan = VolumePlanner.onUnmount(mountPath: drive.mountPath, items: volumeItems(), ledger: ledger, ejecting: true)
-        let paused = plan.pause.count
+        let items = volumeItems()
+        let finishing = items.filter { $0.state == .finishing && DestinationText.mountPath(ofPath: $0.dir) == drive.mountPath }.count
+        let (paused, stopped) = (plan.pause.count, !plan.stopSeeding.isEmpty)
         Task {
             await applyVolumePlan(plan)
-            let what = paused == 0 ? "Stopped sharing" : "Paused \(paused == 1 ? "1 download" : "\(paused) downloads")"
-            notice = "\(what) on \(DestinationText.quoted(drive.name)). You can eject it now."
+            notice = DestinationText.ejectNotice(paused: paused, finishing: finishing, stoppedSharing: stopped, drive: drive.name)
             refreshSoon()
         }
     }

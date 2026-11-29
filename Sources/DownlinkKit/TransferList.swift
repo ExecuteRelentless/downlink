@@ -104,3 +104,9 @@ public enum TransferList {
         return row
     }
 }
+
+extension TransferRow {
+    /// Every byte is in (torlink's whole-percent progress reads 100), though torlink may still be
+    /// running its last check and write before the item counts as finished.
+    public var hasAllBytes: Bool { progress >= 100 }
+}

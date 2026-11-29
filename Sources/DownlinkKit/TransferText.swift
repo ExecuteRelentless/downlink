@@ -25,6 +25,7 @@ public enum TransferText {
             row.progress == 0 ? "Finding peers…" : "Stalled – no peers connected"
         case .downloading: "Downloading from \(Format.peers(row.peers)) – ↓ \(Format.rate(row.downSpeed))"
         case .queued: "Waiting to download…"
+        case .paused where row.hasAllBytes: "Paused before its final check – Resume to finish"
         case .paused: "Paused"
         case .failed: "Error: \(row.error ?? "download failed")"
         case .seeding: "Sharing with \(Format.peers(row.peers)) – ↑ \(Format.rate(row.upSpeed))"
@@ -44,6 +45,7 @@ public enum TransferText {
             else if row.downSpeed > 0 { "↓ \(Format.rate(row.downSpeed))" }
             else { "Finding peers…" }
         case .queued: "Waiting…"
+        case .paused where row.hasAllBytes: "Resume to finish"
         case .paused: "Paused"
         case .failed: "Error"
         case .seeding: "↑ \(Format.rate(row.upSpeed))"

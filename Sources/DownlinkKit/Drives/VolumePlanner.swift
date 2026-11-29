@@ -2,7 +2,8 @@ import Foundation
 
 /// One item as the volume watcher sees it: the folder the engine writes into and its state.
 public struct VolumeItem: Equatable, Sendable {
-    public enum State: Sendable { case active, paused, failed, seeding, finished }
+    /// `finishing`: downloading with every byte in, waiting for torlink's last check and write.
+    public enum State: Sendable { case active, finishing, paused, failed, seeding, finished }
 
     public var id: String
     public var dir: String
@@ -40,6 +41,22 @@ public struct VolumePlan: Equatable, Sendable {
     public var rebase: [PathRebase] = []
     /// The ledger with holds, sharing flags and mount paths updated.
     public var ledger: DestinationLedger
+    /// The ledger the plan started from, so a hold can be put back.
+    public var base: DestinationLedger
+
+    init(ledger: DestinationLedger) { (self.ledger, self.base) = (ledger, ledger) }
+
+    /// `current` with the old hold put back on each item whose resume or start-seed did not go
+    /// through: the hold is the only record that the app paused it.
+    public func restoringHolds(failed: Set<String>, onto current: DestinationLedger) -> DestinationLedger {
+        var out = current
+        for id in failed {
+            guard let old = base[id], var entry = out[id] else { continue }
+            (entry.hold, entry.wasSharing) = (old.hold, old.wasSharing)
+            out[id] = entry
+        }
+        return out
+    }
 
     public var needsRestart: Bool { !repairFailed.isEmpty || !rebase.isEmpty }
     public var edit: StateEdit { StateEdit(pause: pause, stopSeeding: stopSeeding, repairFailed: repairFailed, rebase: rebase) }
@@ -108,7 +125,10 @@ public enum VolumePlanner {
     private static func wentAway(_ item: VolumeItem, hold: Hold, _ plan: inout VolumePlan) {
         guard var entry = plan.ledger[item.id] else { return }
         switch item.state {
-        case .active:
+        case .finishing where hold == .ejecting:
+            // Let torlink finish: a pause now freezes it at 100% with the last writes missing.
+            return
+        case .active, .finishing:
             plan.pause.insert(item.id)
             entry.hold = hold
         case .seeding:

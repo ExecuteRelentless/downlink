@@ -92,6 +92,43 @@ import DownlinkKit
         #expect(gone.ledger["u"]?.hold == nil)
     }
 
+    // Owner's test 2026-11-29: an eject in the moment between "all bytes in" and torlink's
+    // done froze the item at 100% Paused with a damaged file. Let it finish instead.
+    @Test func anEjectDoesNotPauseADownloadThatHasAllItsBytes() {
+        let items = [item("f", .finishing), item("a", .active)]
+        let eject = VolumePlanner.onUnmount(mountPath: "/Volumes/Elements", items: items, ledger: ledger(["f", "a"]), ejecting: true)
+        #expect(eject.pause == ["a"])
+        #expect(eject.ledger["f"]?.hold == nil)
+        // Pulled out for real: nothing left to finish there, so it is held like any download.
+        let gone = VolumePlanner.onUnmount(mountPath: "/Volumes/Elements", items: items, ledger: ledger(["f", "a"]), ejecting: false)
+        #expect(gone.pause == ["f", "a"])
+        #expect(gone.ledger["f"]?.hold == .disconnected)
+    }
+
+    // The hold is the only memory that the app paused it: clear it only once the resume went through.
+    @Test func aHoldStaysWhenItsResumeDidNotGoThrough() {
+        let plan = VolumePlanner.onMount(elements,
+                                         items: [item("a", .paused), item("b", .paused)], ledger: ledger(["a", "b"], hold: .disconnected))
+        #expect(plan.resume == ["a", "b"])
+        // The plan's ledger is saved first; afterwards only the failed resumes get their hold back,
+        // on top of whatever the ledger holds by then (here "c" changed meanwhile).
+        var current = plan.ledger
+        current["c"] = ledger(["c"], hold: .ejecting)["c"]
+        let after = plan.restoringHolds(failed: ["a"], onto: current)
+        #expect(after["a"]?.hold == .disconnected)
+        #expect(after["b"]?.hold == nil)
+        #expect(after["c"]?.hold == .ejecting)
+    }
+
+    @Test func pausingForAnEjectSaysWhenADownloadIsStillFinishing() {
+        #expect(DestinationText.ejectNotice(paused: 2, finishing: 0, stoppedSharing: false, drive: "Spare")
+                == "Paused 2 downloads on \u{201C}Spare\u{201D}. You can eject it now.")
+        #expect(DestinationText.ejectNotice(paused: 0, finishing: 1, stoppedSharing: false, drive: "Spare")
+                == "1 download on \u{201C}Spare\u{201D} is finishing. Eject it once that shows Finished.")
+        #expect(DestinationText.ejectNotice(paused: 0, finishing: 0, stoppedSharing: true, drive: "Spare")
+                == "Stopped sharing on \u{201C}Spare\u{201D}. You can eject it now.")
+    }
+
     @Test func aNetworkShareWithoutAUUIDMatchesByItsURL() {
         let share = VolumeIdentity(uuid: nil, remountURL: "smb://nas/Films", name: "Films", mountPath: "/Volumes/Films")
         let other = VolumeIdentity(uuid: nil, remountURL: "smb://other/Films", name: "Films", mountPath: "/Volumes/Films")
@@ -236,6 +273,15 @@ struct LaunchRepairEngineTests {
     func row(_ state: TransferState) -> TransferRow {
         TransferRow(id: "a", name: "Film.mkv", state: state, progress: 50, totalBytes: 10, magnet: "magnet:?xt=urn:btih:a",
                     dir: "/Volumes/Elements/Movies")
+    }
+
+    // A pause that landed after every byte arrived: say how to finish it, not a bare "Paused".
+    @Test func aDownloadPausedAtFullProgressSaysResumeFinishesIt() {
+        var r = row(.paused)
+        r.progress = 100
+        #expect(TransferText.statusLine(r) == "Paused before its final check – Resume to finish")
+        #expect(TransferText.compactStatus(r) == "Resume to finish")
+        #expect(TransferText.statusLine(row(.paused)) == "Paused")
     }
 
     @Test func aDisconnectedDriveExplainsThePause() {
