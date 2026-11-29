@@ -41,3 +41,7 @@ npm rebuild node-datachannel   # in "$(npm root -g)/torlnk"; best effort
 - **Network tier**, off by default: `TORLINK_NETWORK_TESTS=1 swift test --filter NetworkTierTests`. It does one live search and downloads part of Big Buck Bunny into a temp dir, then deletes it. It can raise the macOS firewall or local-network prompt, so run it only when you mean to.
 
 After any test run, `pgrep -fl "torlnk.*serve|cli.cjs serve"` should print nothing.
+
+## Keeping a fork current
+
+`scripts/upstream-watch.sh <fork owner/repo>` merges upstream `main` into your fork (`gh repo sync`), refreshes a private clone of the fork in `~/Library/Caches/Torlink/upstream-watch`, installs the newest `torlnk` into a temp prefix and runs these tests against it. A failure posts a macOS notification; the log is `~/Library/Logs/Torlink/upstream-watch.log`. It runs locally, so the fork never needs GitHub Actions. To schedule it, copy the script out of `~/Documents` (launchd jobs can't read that folder without Full Disk Access), for example to `~/Library/Application Support/Torlink/`, and point a LaunchAgent with `StartCalendarInterval` at the copy.
