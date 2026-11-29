@@ -48,14 +48,34 @@ public enum TransferText {
         }
     }
 
+    /// The inspector's Downloaded field: "about 503.90 MB of 1.20 GB" while in progress
+    /// (have is derived from whole percent), the size once whole, or the percent alone.
+    public static func downloadedAmount(_ row: TransferRow) -> String {
+        guard let total = size(row) else { return "\(row.progress)%" }
+        guard row.progress < 100 else { return total }
+        return "about \(Format.bytes(have(row))) of \(total)"
+    }
+
+    /// The status line for VoiceOver: percent first, words for the rate arrows.
+    public static func spokenStatus(_ row: TransferRow) -> String {
+        let status = statusLine(row)
+            .replacingOccurrences(of: " – ↓", with: ", download speed")
+            .replacingOccurrences(of: " – ↑", with: ", upload speed")
+            .replacingOccurrences(of: " – ", with: ", ")
+        return "\(row.progress) percent, \(status)"
+    }
+
     /// "503.90 MB of 1.20 GB (42%) – 4m 12s remaining", or "42%" with no known size.
     /// "Have" is derived from whole-percent progress, so it steps coarsely.
     private static func amount(_ row: TransferRow, eta: Bool) -> String {
         guard let total = size(row) else { return "\(row.progress)%" }
-        let have = Int64(Double(row.totalBytes ?? 0) * Double(row.progress) / 100)
-        let text = "\(Format.bytes(have)) of \(total) (\(row.progress)%)"
+        let text = "\(Format.bytes(have(row))) of \(total) (\(row.progress)%)"
         guard eta, let seconds = row.eta else { return text }
         return "\(text) – \(Format.eta(seconds)) remaining"
+    }
+
+    private static func have(_ row: TransferRow) -> Int64 {
+        Int64(Double(row.totalBytes ?? 0) * Double(row.progress) / 100)
     }
 
     private static func size(_ row: TransferRow) -> String? {

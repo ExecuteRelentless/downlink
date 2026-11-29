@@ -27,22 +27,13 @@ struct TransferRowView: View {
         // show their buttons on hover, so they would otherwise have none.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.name)
-        .accessibilityValue(spokenStatus)
+        .accessibilityValue(TransferText.spokenStatus(row))
         .accessibilityActions {
-            if let control = row.control, model.can(control.action, [row.id]) {
+            if let control = row.control, row.allows(control.action) {
                 Button(control.label) { model.apply(control.action, to: [row.id]) }
             }
             Button("Show in Finder") { ui.reveal(row, model) }
         }
-    }
-
-    /// The status for VoiceOver: percent first, and words for the rate arrows.
-    private var spokenStatus: String {
-        let status = TransferText.statusLine(row)
-            .replacingOccurrences(of: "↓", with: "download speed")
-            .replacingOccurrences(of: "↑", with: "upload speed")
-            .replacingOccurrences(of: " – ", with: ", ")
-        return "\(row.progress) percent, \(status)"
     }
 
     /// The full error, which the one-line status may cut off.
@@ -135,7 +126,7 @@ private struct RowButtons: View {
         HStack(spacing: 2) {
             if let control = row.control {
                 button(control.symbol, control.label) { model.apply(control.action, to: [row.id]) }
-                    .disabled(!model.can(control.action, [row.id]))
+                    .disabled(!row.allows(control.action))
             } else {
                 // Keeps every bar the same length when a state has no action.
                 Color.clear.frame(width: size, height: size)
@@ -173,6 +164,11 @@ private struct RowButtonIcon: View {
 }
 
 extension TransferRow {
+    /// Checks this row alone, so a list of rows doesn't search the whole list once per row.
+    func allows(_ action: TransferAction) -> Bool {
+        !TransferActions.plan(action, rows: [self], keepSharing: false).isEmpty
+    }
+
     /// The one action a row's control button offers in this state.
     var control: (symbol: String, label: String, action: TransferAction)? {
         switch state {

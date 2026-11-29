@@ -12,6 +12,7 @@ import TorlinkKit
         TransferRow(id: "seed", name: "Seed", state: .seeding),
         TransferRow(id: "done", name: "Done", state: .finished),
         TransferRow(id: "gone", name: "Gone", state: .missing),
+        TransferRow(id: "busy", name: "Busy", state: .unknown),
     ]
 
     func plan(_ action: TransferAction, keepSharing: Bool = false) -> [EngineCall] {

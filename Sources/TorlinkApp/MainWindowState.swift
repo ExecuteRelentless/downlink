@@ -15,6 +15,15 @@ struct PendingRemoval {
     let deleteFiles: Bool
 }
 
+/// UserDefaults keys for the window's view choices, shared by the views and the menus.
+enum ViewPrefs {
+    static let compactRows = "compactRows"
+    static let showStatusBar = "showStatusBar"
+    static let showFilterBar = "showFilterBar"
+    static let sort = "sortKey"
+    static let sortReversed = "sortReversed"
+}
+
 struct AddRequest: Identifiable {
     let id = UUID()
     let prefill: String
@@ -39,9 +48,7 @@ final class MainWindowState {
     /// Bumped to move focus to the filter field.
     var filterFocusRequest = 0
 
-    func selectedRows(_ model: AppModel) -> [TransferRow] {
-        model.transfers.filter { selection.contains($0.id) }
-    }
+    func selectedRows(_ model: AppModel) -> [TransferRow] { model.transfers(selection) }
 
     // MARK: Inspector
 
@@ -68,7 +75,7 @@ final class MainWindowState {
 
     /// Removes at once unless `TransferActions.removePrompt` says to ask first.
     func requestRemoval(of ids: Set<String>, deleteFiles: Bool, _ model: AppModel) {
-        let rows = model.transfers.filter { ids.contains($0.id) }
+        let rows = model.transfers(ids)
         guard !rows.isEmpty else { return }
         if let prompt = TransferActions.removePrompt(rows: rows, deleteFiles: deleteFiles) {
             pendingRemoval = PendingRemoval(prompt: prompt, ids: ids, deleteFiles: deleteFiles)
@@ -102,9 +109,15 @@ final class MainWindowState {
 
     static func isOpenable(_ row: TransferRow) -> Bool { row.state == .finished || row.state == .seeding }
 
+    /// Whether Quick Look has something to try. Cheap enough for menus, which re-evaluate on
+    /// every poll: no disk access.
+    func canQuickLook(_ ids: Set<String>, _ model: AppModel) -> Bool {
+        quickLookURL != nil || model.transfers(ids).contains(where: Self.isOpenable)
+    }
+
     /// The item Quick Look shows: the first of these finished items that is on disk.
     func quickLookTarget(_ ids: Set<String>, _ model: AppModel) -> URL? {
-        for row in model.transfers where ids.contains(row.id) && Self.isOpenable(row) {
+        for row in model.transfers(ids) where Self.isOpenable(row) {
             switch model.locate(row) {
             case .file(let url), .folder(let url, _): return url
             case .missing: continue
@@ -118,7 +131,7 @@ final class MainWindowState {
     }
 
     func copyMagnets(_ ids: Set<String>, _ model: AppModel) {
-        copy(model.transfers.filter { ids.contains($0.id) }.map(Self.magnet))
+        copy(model.transfers(ids).map(Self.magnet))
     }
 
     // MARK: Pasteboard

@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shown = model.dockBadge && model.enginePhase == .running
         let down = shown ? Format.rateCompact(model.totals.download) : ""
         let up = shown ? Format.rateCompact(model.totals.upload) : ""
+        let badgeDown = down.isEmpty ? "" : "↓ " + down
+        let badgeUp = up.isEmpty ? "" : "↑ " + up
         let tile = NSApp.dockTile
         guard !down.isEmpty || !up.isEmpty else {
             _ = badge.set(down: "", up: "")
@@ -54,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             badge.frame = NSRect(origin: .zero, size: tile.size)
             tile.contentView = badge
         }
-        if badge.set(down: down, up: up) { tile.display() }
+        if badge.set(down: badgeDown, up: badgeUp) { tile.display() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -73,7 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenWindow: (() -> Void)?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !quitting else { return .terminateLater }
+        // A second request while the first is shutting down: the first one's reply ends the app.
+        guard !quitting else { return .terminateCancel }
         if model.activeDownloadCount > 0 {
             let alert = NSAlert()
             alert.messageText = "Quit Torlink?"

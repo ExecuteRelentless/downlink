@@ -8,11 +8,11 @@ struct TransferCommands: Commands {
     let ui: MainWindowState
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
-    @AppStorage("compactRows") private var compact = false
-    @AppStorage("showStatusBar") private var showStatusBar = true
-    @AppStorage("showFilterBar") private var showFilterBar = true
-    @AppStorage("sortKey") private var sortKey = TransferSort.queueOrder.rawValue
-    @AppStorage("sortReversed") private var sortReversed = false
+    @AppStorage(ViewPrefs.compactRows) private var compact = false
+    @AppStorage(ViewPrefs.showStatusBar) private var showStatusBar = true
+    @AppStorage(ViewPrefs.showFilterBar) private var showFilterBar = true
+    @AppStorage(ViewPrefs.sort) private var sort = TransferSort.queueOrder
+    @AppStorage(ViewPrefs.sortReversed) private var sortReversed = false
 
     private var running: Bool { model.enginePhase == .running }
 
@@ -30,7 +30,7 @@ struct TransferCommands: Commands {
             Divider()
             Button("Quick Look") { ui.toggleQuickLook(ui.selection, model) }
                 .keyboardShortcut("y")
-                .disabled(ui.quickLookURL == nil && ui.quickLookTarget(ui.selection, model) == nil)
+                .disabled(!ui.canQuickLook(ui.selection, model))
             Button("Copy Magnet Link") { ui.copyMagnets(ui.selection, model) }
                 .disabled(ui.selection.isEmpty)
         }
@@ -74,8 +74,8 @@ struct TransferCommands: Commands {
             Toggle("Compact View", isOn: $compact)
                 .keyboardShortcut("t")
             Menu("Sort Transfers By") {
-                Picker("Sort Transfers By", selection: $sortKey) {
-                    ForEach(TransferSort.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
+                Picker("Sort Transfers By", selection: $sort) {
+                    ForEach(TransferSort.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
@@ -148,8 +148,8 @@ struct TransferContextMenu: View {
             Divider()
             Button("Show Inspector") { openWindow(id: "inspector") }
         } else {
-            let rows = model.transfers.filter { ids.contains($0.id) }
-            ForEach([TransferAction.pause, .resume, .retry, .share, .stopSharing].filter { model.can($0, ids) }, id: \.self) { action in
+            let rows = model.transfers(ids)
+            ForEach(applicable(rows), id: \.self) { action in
                 Button(action.title) { model.apply(action, to: ids) }
             }
             Divider()
@@ -157,7 +157,7 @@ struct TransferContextMenu: View {
                 .disabled(!(rows.count == 1 && MainWindowState.isOpenable(rows[0])))
             Button("Show in Finder") { rows.forEach { ui.reveal($0, model) } }
             Button("Quick Look") { ui.toggleQuickLook(ids, model) }
-                .disabled(ui.quickLookTarget(ids, model) == nil)
+                .disabled(!ui.canQuickLook(ids, model))
             Divider()
             Button("Copy Magnet Link") { ui.copyMagnets(ids, model) }
             Button("Copy Info Hash") { ui.copy(rows.map(\.id)) }
@@ -169,6 +169,15 @@ struct TransferContextMenu: View {
                 if !ids.isSubset(of: ui.selection) { ui.selection = ids }
                 openWindow(id: "inspector")
             }
+        }
+    }
+
+    /// Row actions that apply. On a failed row Resume and Retry do the same thing, so only
+    /// Retry is offered unless something paused is selected too.
+    private func applicable(_ rows: [TransferRow]) -> [TransferAction] {
+        let ids = Set(rows.map(\.id))
+        return [TransferAction.pause, .resume, .retry, .share, .stopSharing].filter { action in
+            model.can(action, ids) && (action != .resume || rows.contains { $0.state == .paused })
         }
     }
 }

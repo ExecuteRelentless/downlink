@@ -26,6 +26,7 @@ public struct DownloadRow: Identifiable, Equatable, Sendable {
     public var isActive: Bool { status.isActive }
 
     /// "42% of 1.20 GB · 3.1 MB/s · 11 peers · 4m left", or the state it is waiting in.
+    /// No view reads this since the unified list (TransferText replaced it); kept with its tests for now.
     public var detail: String {
         switch status {
         case .queued: return "Waiting"

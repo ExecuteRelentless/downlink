@@ -38,7 +38,7 @@ public enum TransferActions {
 
     private static func calls(_ action: TransferAction, _ row: TransferRow, keepSharing: Bool) -> [EngineCall] {
         switch (action, row.state) {
-        case (.pause, .downloading), (.pause, .queued), (.pause, .unknown): [.control(id: row.id, .pause)]
+        case (.pause, .downloading), (.pause, .queued): [.control(id: row.id, .pause)]
         case (.pause, .seeding), (.stopSharing, .seeding): [.control(id: row.id, .stopSeed)]
         case (.resume, .paused): [.control(id: row.id, .resume)]
         case (.resume, .failed), (.retry, .failed):

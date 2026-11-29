@@ -33,6 +33,8 @@ private func row(_ id: String, _ state: TransferState, name: String? = nil, prog
         #expect(TransferFilter.active.matches(row("b", .seeding, up: 1)))
         #expect(!TransferFilter.active.matches(row("c", .downloading)))
         #expect(!TransferFilter.active.matches(row("d", .seeding)))
+        // serve can leave the last speed on a paused download.
+        #expect(!TransferFilter.active.matches(row("e", .paused, down: 500)))
     }
 
     @Test func countsPerFilter() {
@@ -92,6 +94,8 @@ private func row(_ id: String, _ state: TransferState, name: String? = nil, prog
     @Test func activityPutsTheBusiestFirst() {
         let rows = [row("idle", .finished), row("up", .seeding, up: 50), row("down", .downloading, down: 100)]
         #expect(names(rows, .activity) == ["down", "up", "idle"])
+        let stale = [row("held", .paused, down: 900), row("slow", .downloading, down: 1)]
+        #expect(names(stale, .activity) == ["slow", "held"])
     }
 
     @Test func stateGroupsWorkInProgressBeforeFinishedItems() {
@@ -188,6 +192,22 @@ private func row(_ id: String, _ state: TransferState, name: String? = nil, prog
         #expect(TransferText.progressLine(gone) == "1.20 GB")
         #expect(TransferText.statusLine(gone) == "Files not found")
         #expect(TransferText.compactStatus(gone) == "Files not found")
+    }
+
+    @Test func downloadedAmountForTheInspector() {
+        #expect(TransferText.downloadedAmount(row("d", .downloading, progress: 50, size: gb)) == "about 614.40 MB of 1.20 GB")
+        #expect(TransferText.downloadedAmount(row("d", .paused, progress: 42)) == "42%")
+        #expect(TransferText.downloadedAmount(row("f", .finished, progress: 100, size: gb)) == "1.20 GB")
+    }
+
+    @Test func spokenStatusHasWordsForTheArrows() {
+        var busy = row("d", .downloading, progress: 50, size: gb, down: 3_250_585)
+        busy.peers = 11
+        #expect(TransferText.spokenStatus(busy) == "50 percent, Downloading from 11 peers, download speed 3.1 MB/s")
+        var seed = row("s", .seeding, progress: 100, up: 143_360)
+        seed.peers = 1
+        #expect(TransferText.spokenStatus(seed) == "100 percent, Sharing with 1 peer, upload speed 140 KB/s")
+        #expect(TransferText.spokenStatus(row("p", .paused, progress: 7)) == "7 percent, Paused")
     }
 
     @Test func aFinishedItemWithNoKnownSize() {

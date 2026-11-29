@@ -8,13 +8,17 @@ struct TransferListView: View {
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("compactRows") private var compact = false
+    @AppStorage(ViewPrefs.compactRows) private var compact = false
 
     var body: some View {
         @Bindable var ui = ui
         Group {
             if model.transfers.isEmpty {
-                if model.enginePhase == .starting { Color.clear } else { empty }
+                if model.enginePhase == .starting {
+                    Color.clear
+                } else {
+                    empty.contextMenu { TransferContextMenu(ids: [], model: model, ui: ui) }
+                }
             } else if rows.isEmpty {
                 ContentUnavailableView {
                     Label("No transfers match", systemImage: "line.3.horizontal.decrease.circle")
@@ -59,7 +63,7 @@ struct TransferListView: View {
 
     /// Double-click: open a finished item; anything else goes to the inspector.
     private func primaryAction(_ ids: Set<String>) {
-        let rows = model.transfers.filter { ids.contains($0.id) }
+        let rows = model.transfers(ids)
         if rows.count == 1, MainWindowState.isOpenable(rows[0]) {
             ui.open(rows[0], model)
         } else if !rows.isEmpty {

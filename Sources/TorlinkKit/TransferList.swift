@@ -38,6 +38,9 @@ public struct TransferRow: Identifiable, Equatable, Sendable {
     }
 
     public var fraction: Double { Double(progress) / 100 }
+
+    /// Bytes per second either way. A paused row can carry the last speed serve saw, so it counts as still.
+    public var movingRate: Double { state == .paused ? 0 : downSpeed + upSpeed }
 }
 
 public struct TransferTotals: Equatable, Sendable {

@@ -34,6 +34,9 @@ struct TransferToolbar: ToolbarContent {
             .help("Remove the selected transfers from the list")
             .disabled(ui.selection.isEmpty)
         }
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.fixed, placement: .navigation)
+        }
         ToolbarItem(placement: .navigation) {
             ControlGroup {
                 Button { model.apply(.pause, to: ui.selection) } label: {
@@ -82,7 +85,7 @@ struct TransferToolbar: ToolbarContent {
                 Label("Quick Look", systemImage: "eye")
             }
             .help("Quick Look the selected item")
-            .disabled(ui.selection.isEmpty)
+            .disabled(!ui.canQuickLook(ui.selection, model))
         }
         ToolbarItem(placement: .automatic) {
             Button { ui.toggleInspector(openWindow, dismissWindow) } label: {

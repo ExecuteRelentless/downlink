@@ -369,7 +369,7 @@ public final class AppModel {
     /// Runs `action` over the transfers with these ids as one request batch. A failing call
     /// doesn't stop the rest (Pause All with one gone item still pauses the others).
     public func apply(_ action: TransferAction, to ids: Set<String>) {
-        let calls = TransferActions.plan(action, rows: transfers.filter { ids.contains($0.id) }, keepSharing: settings.keepSharing)
+        let calls = TransferActions.plan(action, rows: transfers(ids), keepSharing: settings.keepSharing)
         guard !calls.isEmpty else { return }
         perform { api in
             var firstError: Error?
@@ -390,7 +390,12 @@ public final class AppModel {
 
     /// True when `action` would do something for at least one of these ids.
     public func can(_ action: TransferAction, _ ids: Set<String>) -> Bool {
-        !TransferActions.plan(action, rows: transfers.filter { ids.contains($0.id) }, keepSharing: false).isEmpty
+        !TransferActions.plan(action, rows: transfers(ids), keepSharing: false).isEmpty
+    }
+
+    /// The transfers with these ids, in queue order.
+    public func transfers(_ ids: Set<String>) -> [TransferRow] {
+        transfers.filter { ids.contains($0.id) }
     }
 
     func control(_ id: String, _ action: ControlAction) {

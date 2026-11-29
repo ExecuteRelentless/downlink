@@ -11,13 +11,15 @@ struct InspectorView: View {
         let rows = ui.selectedRows(model)
         VStack(alignment: .leading, spacing: 12) {
             InspectorHeader(rows: rows)
-            if !rows.isEmpty {
+            if rows.count == 1 {
                 Picker("Section", selection: $ui.inspectorTab) {
                     Label("General", systemImage: "info.circle").tag(InspectorTab.general)
                     Label("Activity", systemImage: "waveform.path.ecg").tag(InspectorTab.activity)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+            }
+            if !rows.isEmpty {
                 Divider()
                 Group {
                     if rows.count > 1 {
@@ -62,7 +64,7 @@ private struct InspectorHeader: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 if !rows.isEmpty {
-                    Text(Format.bytes(rows.reduce(0) { $0 + max($1.totalBytes ?? 0, 0) }))
+                    Text(Format.bytes(rows.totalSize))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -170,7 +172,7 @@ private struct ActivityFields: View {
                     ProgressBar(fraction: row.barFraction, fill: row.state.barColor, height: 8)
                 }
             }
-            Field("Downloaded") { Text(downloaded) }
+            Field("Downloaded") { Text(TransferText.downloadedAmount(row)) }
             if downloading {
                 Field("Download Speed") { Text(Format.rate(row.downSpeed)) }
             }
@@ -182,13 +184,6 @@ private struct ActivityFields: View {
             Field("Upload Speed") { Text(Format.rate(row.upSpeed)) }
         }
     }
-
-    /// "Have" comes from whole-percent progress, hence "about".
-    private var downloaded: String {
-        guard let total = row.totalBytes, total > 0 else { return "\(row.progress)%" }
-        if row.progress >= 100 { return Format.bytes(total) }
-        return "about \(Format.bytes(Int64(Double(total) * Double(row.progress) / 100))) of \(Format.bytes(total))"
-    }
 }
 
 /// Several transfers: only what adds up.
@@ -197,7 +192,7 @@ private struct SummaryFields: View {
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
-            Field("Size") { Text(Format.bytes(rows.reduce(0) { $0 + max($1.totalBytes ?? 0, 0) })) }
+            Field("Size") { Text(Format.bytes(rows.totalSize)) }
             Field("Download Speed") { Text(Format.rate(TransferList.totals(rows, uploadRate: 0).download)) }
             Field("Upload Speed") { Text(Format.rate(rows.reduce(0) { $0 + $1.upSpeed })) }
             Field("Uploaded") { Text("\(Format.bytes(rows.reduce(0) { $0 + $1.uploaded })) this session") }
@@ -215,6 +210,10 @@ private struct CopyButton: View {
             .help(label)
             .accessibilityLabel(label)
     }
+}
+
+private extension [TransferRow] {
+    var totalSize: Int64 { reduce(0) { $0 + Swift.max($1.totalBytes ?? 0, 0) } }
 }
 
 extension TransferState {

@@ -20,7 +20,7 @@ public enum TransferFilter: String, CaseIterable, Sendable {
     public func matches(_ row: TransferRow) -> Bool {
         switch self {
         case .all: true
-        case .active: row.downSpeed > 0 || row.upSpeed > 0
+        case .active: row.movingRate > 0
         case .downloading: [.downloading, .queued, .unknown].contains(row.state)
         case .sharing: row.state == .seeding
         case .paused: row.state == .paused
@@ -70,7 +70,7 @@ public enum TransferSort: String, CaseIterable, Sendable {
     private func compare(_ a: TransferRow, _ b: TransferRow) -> Order {
         switch self {
         case .queueOrder: .same
-        case .activity: Self.order(b.downSpeed + b.upSpeed, a.downSpeed + a.upSpeed)
+        case .activity: Self.order(b.movingRate, a.movingRate)
         case .dateAdded: Self.order(a.addedAt, b.addedAt)
         case .name: Self.order(a.name.localizedStandardCompare(b.name))
         case .progress: Self.order(a.progress, b.progress)

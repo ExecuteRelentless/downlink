@@ -6,15 +6,15 @@ import TorlinkKit
 struct MainView: View {
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
-    @AppStorage("showStatusBar") private var showStatusBar = true
-    @AppStorage("showFilterBar") private var showFilterBar = true
-    @AppStorage("sortKey") private var sortKey = TransferSort.queueOrder.rawValue
-    @AppStorage("sortReversed") private var sortReversed = false
+    @AppStorage(ViewPrefs.showStatusBar) private var showStatusBar = true
+    @AppStorage(ViewPrefs.showFilterBar) private var showFilterBar = true
+    @AppStorage(ViewPrefs.sort) private var sort = TransferSort.queueOrder
+    @AppStorage(ViewPrefs.sortReversed) private var sortReversed = false
     @State private var dropTargeted = false
 
     private var rows: [TransferRow] {
         TransferQuery.apply(model.transfers, filter: ui.filter, text: ui.filterText,
-                       sort: TransferSort(rawValue: sortKey) ?? .queueOrder, reversed: sortReversed)
+                       sort: sort, reversed: sortReversed)
     }
 
     var body: some View {
