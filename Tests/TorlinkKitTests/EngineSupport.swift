@@ -2,30 +2,56 @@ import Foundation
 import Testing
 import TorlinkKit
 
-/// The installed torlnk, found the way the app finds it (no login-shell probe). Engine tests
-/// skip themselves when it is not there.
+/// The engine the engine tests run: the payload `scripts/make-engine.sh` staged, laid out as
+/// in the app bundle. Engine tests skip themselves when it has not been built.
+enum StagedPayload {
+    /// `${TORLINK_BUILD_CACHE:-~/Library/Caches/Torlink/build}/engine/current`.
+    static var root: URL {
+        let cache = ProcessInfo.processInfo.environment["TORLINK_BUILD_CACHE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/Torlink/build", isDirectory: true)
+        return cache.appendingPathComponent("engine/current", isDirectory: true)
+    }
+
+    static var node: URL { root.appendingPathComponent("Helpers/node") }
+    static var engine: URL { root.appendingPathComponent("Resources/engine", isDirectory: true) }
+    static var npm: URL { root.appendingPathComponent("Resources/npm", isDirectory: true) }
+    static var cli: URL { EngineLayout.cli(in: engine) }
+
+    static var built: Bool {
+        FileManager.default.isExecutableFile(atPath: node.path) && FileManager.default.fileExists(atPath: cli.path)
+    }
+}
+
 enum InstalledTools {
     /// `TORLINK_MAC_TEST_TORLNK=<path>` runs the engine tests against that torlnk (say, the
-    /// newest npm release installed into a temp prefix) instead of the one ToolLocator finds.
+    /// newest npm release installed into a temp prefix, as upstream-watch.sh does) instead of
+    /// the staged one. Its node is `TORLINK_MAC_NODE`, else the staged node, else PATH's.
     static var testOverride: URL? {
-        ProcessInfo.processInfo.environment["TORLINK_MAC_TEST_TORLNK"].map(URL.init(fileURLWithPath:))
+        ProcessInfo.processInfo.environment["TORLINK_MAC_TEST_TORLNK"].map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
     }
+
+    static var node: URL? {
+        if let explicit = ProcessInfo.processInfo.environment["TORLINK_MAC_NODE"] { return URL(fileURLWithPath: explicit) }
+        if StagedPayload.built { return StagedPayload.node }
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        return path.split(separator: ":").map { URL(fileURLWithPath: String($0)).appendingPathComponent("node") }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static var cli: URL? { testOverride ?? (StagedPayload.built ? StagedPayload.cli : nil) }
 
     /// Cheap synchronous check for the suite trait; the tests resolve the real Tools async.
-    static var available: Bool {
-        let candidates = testOverride.map { [$0] }
-            ?? ToolLocator.defaultSystemDirs.map { $0.appendingPathComponent("torlnk") }
-        return candidates.contains { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
+    static var available: Bool { cli != nil && node != nil }
 
     static func tools() async throws -> Tools {
-        let status = await ToolLocator.locate(
-            home: FileManager.default.homeDirectoryForCurrentUser, override: testOverride, shellProbe: nil)
-        guard case .ready(let tools) = status else { throw ToolsUnavailable(status: status) }
+        guard let node, let cli,
+              let tools = await EngineProbe.tools(node: node, cli: cli, home: FileManager.default.homeDirectoryForCurrentUser,
+                                                  stateDir: FileManager.default.temporaryDirectory)
+        else { throw ToolsUnavailable() }
         return tools
     }
 
-    struct ToolsUnavailable: Error { let status: ToolStatus }
+    struct ToolsUnavailable: Error {}
 }
 
 /// A sandbox for one engine: temp state and download dirs, never the user's.
