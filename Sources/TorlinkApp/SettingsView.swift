@@ -41,6 +41,13 @@ struct SettingsView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Label(PrivacyNote.exposure, systemImage: "exclamationmark.shield")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                @Bindable var model = model
+                Toggle("Show transfer speeds on the Dock icon", isOn: $model.dockBadge)
             }
         }
         .formStyle(.grouped)

@@ -27,7 +27,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private let badge = DockBadgeView()
+
+    /// Redraws the Dock badge from the poll's totals; re-arms itself after every change, so
+    /// it adds no timer of its own.
+    private func observeBadge() {
+        withObservationTracking { updateBadge() } onChange: { [weak self] in
+            Task { @MainActor in self?.observeBadge() }
+        }
+    }
+
+    private func updateBadge() {
+        let shown = model.dockBadge && model.enginePhase == .running
+        let down = shown ? Format.rateCompact(model.totals.download) : ""
+        let up = shown ? Format.rateCompact(model.totals.upload) : ""
+        let tile = NSApp.dockTile
+        guard !down.isEmpty || !up.isEmpty else {
+            _ = badge.set(down: "", up: "")
+            if tile.contentView != nil {
+                tile.contentView = nil
+                tile.display()
+            }
+            return
+        }
+        if tile.contentView == nil {
+            badge.frame = NSRect(origin: .zero, size: tile.size)
+            tile.contentView = badge
+        }
+        if badge.set(down: down, up: up) { tile.display() }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        observeBadge()
         // Poll slower while no window can be seen (minimised, hidden, covered).
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main

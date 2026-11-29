@@ -161,6 +161,8 @@ mac/
 
 ## UI spec
 
+> Superseded by [ui-transmission-plan.md](ui-transmission-plan.md): one Transmission-style transfer list, a Find Torrents window and a Transfer Inspector replace the sidebar window below.
+
 **Window.** `NavigationSplitView`, minimum 860x560. The sidebar has Search, Downloads (count badge) and Finished. Settings is the standard ⌘, scene.
 
 **Footer bar** (always visible, `.bar` material).

@@ -21,6 +21,12 @@ public struct Settings {
         nonmutating set { defaults.set(newValue, forKey: "keepSharing") }
     }
 
+    /// Download and upload rates drawn on the Dock icon; on unless turned off.
+    public var dockBadge: Bool {
+        get { defaults.object(forKey: "dockBadge") as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: "dockBadge") }
+    }
+
     public var lastUpdateCheck: Date? {
         get { defaults.object(forKey: "lastUpdateCheck") as? Date }
         nonmutating set { defaults.set(newValue, forKey: "lastUpdateCheck") }

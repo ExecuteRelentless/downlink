@@ -55,6 +55,10 @@ public final class AppModel {
     /// The main window's one list: downloads, then finished items.
     public private(set) var transfers: [TransferRow] = []
     public private(set) var totals = TransferTotals.zero
+    /// Settings' "Show transfer speeds on the Dock icon". Observable, unlike `settings`.
+    public var dockBadge: Bool {
+        didSet { settings.dockBadge = dockBadge }
+    }
     /// A short message about the last action ("Already in your list"), cleared by the view.
     public var notice: String?
     /// Ids added this session but not yet in a snapshot, so the Download button flips at once.
@@ -91,6 +95,7 @@ public final class AppModel {
         self.settings = settings
         self.stateReader = StateFileReader(stateDir: environment.engineStateDir)
         self.downloadDir = settings.downloadDir
+        self.dockBadge = settings.dockBadge
     }
 
     // MARK: Tools

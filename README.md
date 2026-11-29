@@ -1,6 +1,12 @@
 # Torlink for Mac
 
-A native SwiftUI front end for the installed `torlnk` CLI. The design and its decisions are in [docs/plan.md](docs/plan.md).
+A native SwiftUI front end for the installed `torlnk` CLI. The design and its decisions are in [docs/plan.md](docs/plan.md); the window follows [docs/ui-transmission-plan.md](docs/ui-transmission-plan.md).
+
+## The window
+
+One Transmission-style list holds every transfer, downloading or finished, with a filter bar above it (⌥⌘F filters by name) and a status bar below with the global rates. View > Compact View (⌘T) switches to one-line rows. Find Torrents (⌘F) opens search in its own window, and the Transfer Inspector (⌥⌘I) floats beside the list and follows the selection. Closing the main window quits, even with those windows open. The Dock icon shows the current download and upload rates unless that is turned off in Settings.
+
+Sharing stays off by default: Resume and Resume All only restart paused or failed downloads, and a finished item is shared only through its Share button or menu item.
 
 ## Build
 
@@ -36,7 +42,7 @@ npm rebuild node-datachannel   # in "$(npm root -g)/torlnk"; best effort
 
 `swift test` runs headless; it never opens a window and never touches `~/Downloads` or the app's real state.
 
-- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/TorlinkKitTests/Fixtures`), `ToolLocator` on fake install trees, `SearchRunner` against `fake-torlnk.sh`, and the pure merger, poll policy, formatting, magnet and locator logic.
+- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/TorlinkKitTests/Fixtures`), `ToolLocator` on fake install trees, `SearchRunner` against `fake-torlnk.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic.
 - **Engine tests** start a real `torlnk serve` in temp dirs (no network: torlink only builds its torrent client on the first successful add). They skip themselves when torlnk isn't installed. Set `TORLINK_MAC_TEST_TORLNK=/path/to/torlnk` to run them against a different torlnk, say the newest npm release installed into a temp prefix; its node is found beside it or the usual way.
 - **Network tier**, off by default: `TORLINK_NETWORK_TESTS=1 swift test --filter NetworkTierTests`. It does one live search and downloads part of Big Buck Bunny into a temp dir, then deletes it. It can raise the macOS firewall or local-network prompt, so run it only when you mean to.
 
