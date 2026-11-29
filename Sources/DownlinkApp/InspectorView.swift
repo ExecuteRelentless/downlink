@@ -179,7 +179,7 @@ private struct ActivityFields: View {
             Field("Progress") {
                 HStack(spacing: 8) {
                     Text("\(row.progress)%")
-                    ProgressBar(fraction: row.barFraction, fill: row.state.barColor, height: 8)
+                    ProgressBar(fraction: row.barFraction, fill: row.barColor, height: 8)
                 }
             }
             Field("Downloaded") { Text(TransferText.downloadedAmount(row)) }

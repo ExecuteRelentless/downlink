@@ -229,3 +229,49 @@ import DownlinkKit
         #expect(legacy.error == "The drive is full")
     }
 }
+
+// Owner 2026-11-29: "How does a user know that the file is being moved?" The 5-minute copy to his
+// USB drive showed static text, and the green bar and sound came before the file was on the drive.
+@Suite struct MoveFeedbackTests {
+    func row(_ state: TransferState, _ relocation: Relocation?, fraction: Double? = nil) -> TransferRow {
+        var r = TransferRow(id: "a", name: "Film.mkv", state: state, progress: 100, totalBytes: 10, magnet: "magnet:?xt=urn:btih:a")
+        r.placement = Placement(driveName: "Spare", kind: .external, connected: true, relocation: relocation,
+                                requestedDir: "/Volumes/Spare", staged: true)
+        r.moveFraction = fraction
+        return r
+    }
+
+    @Test func aMoveShowsHowFarItHasGot() {
+        let moving = row(.finished, .moving(target: "/Volumes/Spare/Film.mkv"), fraction: 0.45)
+        #expect(moving.isMoving)
+        #expect(moving.barFraction == 0.45)
+        #expect(TransferText.statusLine(moving) == "Moving to Spare… 45%")
+        #expect(TransferText.compactStatus(moving) == "Moving… 45%")
+        #expect(!row(.finished, .moved(path: "/Volumes/Spare/Film.mkv")).isMoving)
+    }
+
+    @Test func aStagedDownloadIsAnnouncedWhenItLandsNotWhenItFinishesDownloading() {
+        let downloading = row(.downloading, nil)
+        let done = row(.finished, nil)
+        let moving = row(.finished, .moving(target: "/Volumes/Spare/Film.mkv"))
+        let moved = row(.finished, .moved(path: "/Volumes/Spare/Film.mkv"))
+        #expect(Completion.newlyFinished(previous: [downloading], current: [done]).isEmpty)
+        #expect(Completion.newlyFinished(previous: [moving], current: [moved]) == ["a"])
+        #expect(Completion.newlyFinished(previous: [moved], current: [moved]).isEmpty)
+    }
+
+    @Test func movedBytesCountFilesAndFolders() throws {
+        let dir = try TempDir()
+        try dir.file("one.mkv", String(repeating: "x", count: 1000))
+        try dir.file("Show/a.mkv", String(repeating: "y", count: 300))
+        try dir.file("Show/b.nfo", String(repeating: "z", count: 20))
+        #expect(MoveProgress.bytes(at: dir.path("one.mkv")) == 1000)
+        #expect(MoveProgress.bytes(at: dir.path("Show")) == 320)
+        #expect(MoveProgress.bytes(at: dir.path("missing")) == 0)
+    }
+
+    @Test func pausingForAnEjectWarnsAboutAFileStillMovingThere() {
+        #expect(DestinationText.ejectNotice(paused: 0, finishing: 0, moving: 1, stoppedSharing: false, drive: "Spare")
+                == "A file is still moving to \u{201C}Spare\u{201D}. Eject it once that shows In \u{201C}Spare\u{201D}.")
+    }
+}

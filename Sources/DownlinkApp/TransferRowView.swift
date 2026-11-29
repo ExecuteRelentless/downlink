@@ -53,7 +53,7 @@ struct TransferRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    ProgressBar(fraction: row.barFraction, fill: row.state.barColor, onSelection: selected)
+                    ProgressBar(fraction: row.barFraction, fill: row.barColor, onSelection: selected)
                     RowButtons(row: row, size: 16, selected: selected, hint: $hint)
                 }
                 .frame(height: 16)
@@ -94,7 +94,7 @@ struct TransferRowView: View {
             .background(alignment: .leading) {
                 GeometryReader { geo in
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(selected ? Color.white.opacity(0.18) : row.state.barColor.opacity(0.3))
+                        .fill(selected ? Color.white.opacity(0.18) : row.barColor.opacity(0.3))
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.35)) {
                             $0.frame(width: geo.size.width * min(max(row.barFraction, 0), 1))
                         }

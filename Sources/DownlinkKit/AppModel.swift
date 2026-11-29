@@ -69,6 +69,8 @@ public final class AppModel {
     public private(set) var uploadRate = 0.0
     /// The main window's one list: downloads, then finished items.
     public private(set) var transfers: [TransferRow] = []
+    /// Moves in flight: how much has reached the drive, by item id.
+    @ObservationIgnored private var moveFractions: [String: Double] = [:]
     public private(set) var totals = TransferTotals.zero
     /// Settings' "Show transfer speeds on the Dock icon". Observable, unlike `settings`.
     public var dockBadge: Bool {
@@ -542,6 +544,7 @@ public final class AppModel {
             TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing),
             ledger: ledger, mounted: mountedPaths, missingFinal: missingFinal)
         markVerifying(&rows)
+        for i in rows.indices { rows[i].moveFraction = moveFractions[rows[i].id] }
         driveRelocations(rows)
         if transfers != rows {
             let finished = Completion.newlyFinished(previous: transfers, current: rows)
@@ -1105,6 +1108,18 @@ public final class AppModel {
             }.value
             self?.ledger[id]?.relocation = .moving(target: target.path)
             self?.saveLedger()
+            // Measure the copy as it lands, alongside the move, every 2 s (a slow USB drive or
+            // share shouldn't spend its time answering us).
+            let measure = Task { [weak self] in
+                let total = await Task.detached { MoveProgress.bytes(at: source) }.value
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard total > 0, !Task.isCancelled else { continue }
+                    let copied = await Task.detached { MoveProgress.bytes(at: target) }.value
+                    guard !Task.isCancelled else { break }
+                    self?.setMoveFraction(id, min(0.99, Double(copied) / Double(total)))
+                }
+            }
             let outcome: Relocation
             do {
                 try await Task.detached { try Relocator.move(source, to: target) }.value
@@ -1112,12 +1127,22 @@ public final class AppModel {
             } catch {
                 outcome = .failed(message: (error as NSError).localizedFailureReason ?? error.localizedDescription)
             }
+            measure.cancel()
             guard let self else { return }
             if self.ledger[id] != nil { self.ledger[id]?.relocation = outcome }
             self.saveLedger()
             self.relocating.remove(id)
+            self.setMoveFraction(id, nil)
             self.stopRequested.remove(id)
             self.refreshSoon()
+        }
+    }
+
+    private func setMoveFraction(_ id: String, _ fraction: Double?) {
+        moveFractions[id] = fraction
+        // Polling may have stopped (nothing downloading), so patch the row directly.
+        if let i = transfers.firstIndex(where: { $0.id == id }), transfers[i].moveFraction != fraction {
+            transfers[i].moveFraction = fraction
         }
     }
 
@@ -1340,7 +1365,10 @@ extension AppModel {
 
     /// The drive a transfer writes to, when it isn't the home disk or staging.
     public func drive(of row: TransferRow) -> Drive? {
-        guard let placement = row.placement, !placement.staged, placement.kind != .internal else { return nil }
+        // A staged item belongs to its drive only while it is moving there (an online drive's
+        // move stays on this Mac, so it never counts).
+        guard let placement = row.placement, placement.kind != .internal, !placement.kind.isOnline,
+              !placement.staged || row.isMoving else { return nil }
         let mount = ledger[row.id]?.volume.mountPath ?? DestinationText.mountPath(ofPath: placement.requestedDir)
         return mount.map { Drive(name: placement.driveName, mountPath: $0) }
     }
@@ -1348,7 +1376,7 @@ extension AppModel {
     /// Drives with downloads or sharing under way, for "Pause Downloads on Drive ▸".
     public var activeDrives: [Drive] {
         var seen: [Drive] = []
-        for row in transfers where [.downloading, .queued, .seeding].contains(row.state) {
+        for row in transfers where [.downloading, .queued, .seeding].contains(row.state) || row.isMoving {
             if let drive = drive(of: row), !seen.contains(drive) { seen.append(drive) }
         }
         return seen
@@ -1356,7 +1384,7 @@ extension AppModel {
 
     /// The one drive the selection's active items are on, for "Pause Downloads on “X”".
     public func activeDrive(_ ids: Set<String>) -> Drive? {
-        let drives = Set(transfers(ids).filter { [.downloading, .queued, .seeding].contains($0.state) }.compactMap(drive(of:)))
+        let drives = Set(transfers(ids).filter { [.downloading, .queued, .seeding].contains($0.state) || $0.isMoving }.compactMap(drive(of:)))
         return drives.count == 1 ? drives.first : nil
     }
 
@@ -1366,9 +1394,13 @@ extension AppModel {
         let items = volumeItems()
         let finishing = items.filter { $0.state == .finishing && DestinationText.mountPath(ofPath: $0.dir) == drive.mountPath }.count
         let (paused, stopped) = (plan.pause.count, !plan.stopSeeding.isEmpty)
+        let moving = ledger.entries.values.filter { entry in
+            if case .moving(let target)? = entry.relocation { return DestinationText.mountPath(ofPath: target) == drive.mountPath }
+            return false
+        }.count
         Task {
             await applyVolumePlan(plan)
-            notice = DestinationText.ejectNotice(paused: paused, finishing: finishing, stoppedSharing: stopped, drive: drive.name)
+            notice = DestinationText.ejectNotice(paused: paused, finishing: finishing, moving: moving, stoppedSharing: stopped, drive: drive.name)
             refreshSoon()
         }
     }

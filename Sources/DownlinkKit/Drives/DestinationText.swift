@@ -83,15 +83,22 @@ public enum DestinationText {
     /// be left to finish before the drive is ejected.
     private static func downloads(_ n: Int) -> String { n == 1 ? "1 download" : "\(n) downloads" }
 
-    public static func ejectNotice(paused: Int, finishing: Int, stoppedSharing: Bool, drive: String) -> String {
+    public static func ejectNotice(paused: Int, finishing: Int, moving: Int = 0, stoppedSharing: Bool, drive: String) -> String {
         let on = "on \(quoted(drive))"
+        var parts: [String] = []
+        if paused > 0 { parts.append("Paused \(downloads(paused)) \(on).") } else if stoppedSharing { parts.append("Stopped sharing \(on).") }
         if finishing > 0 {
-            let lead = paused > 0 ? "Paused \(downloads(paused)) \(on). " : ""
-            let rest = finishing == 1 ? "1 download \(paused > 0 ? "there" : on) is finishing." : "\(finishing) downloads \(paused > 0 ? "there" : on) are finishing."
-            return lead + rest + " Eject it once \(finishing == 1 ? "that shows" : "they show") Finished."
+            let place = parts.isEmpty ? on : "there"
+            parts.append(finishing == 1 ? "1 download \(place) is finishing." : "\(finishing) downloads \(place) are finishing.")
         }
-        let what = paused > 0 ? "Paused \(downloads(paused))" : (stoppedSharing ? "Stopped sharing" : "Nothing to pause")
-        return "\(what) \(on). You can eject it now."
+        if moving > 0 {
+            parts.append(moving == 1 ? "A file is still moving to \(quoted(drive))." : "\(moving) files are still moving to \(quoted(drive)).")
+        }
+        if finishing + moving > 0 {
+            let wait = finishing + moving > 1 ? "Eject it once they're done." : moving == 1 ? "Eject it once that shows In \(quoted(drive))." : "Eject it once that shows Finished."
+            return (parts + [wait]).joined(separator: " ")
+        }
+        return (parts.isEmpty ? ["Nothing to pause \(on)."] : parts).joined(separator: " ") + " You can eject it now."
     }
 }
 

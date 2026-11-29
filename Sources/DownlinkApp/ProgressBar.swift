@@ -51,6 +51,6 @@ extension TransferState {
 }
 
 extension TransferRow {
-    /// Seeding, finished and missing items fill the bar.
-    var barFraction: Double { [.seeding, .finished, .missing].contains(state) ? 1 : fraction }
+    /// Purple while a staged item moves to its drive; green only once it has landed.
+    var barColor: Color { isMoving ? Color(nsColor: .systemPurple) : state.barColor }
 }

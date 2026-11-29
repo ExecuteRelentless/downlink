@@ -38,6 +38,14 @@ struct DownlinkApp: App {
             SettingsView()
                 .modifier(SceneRoot(model: delegate.model, ui: ui))
         }
+
+        MenuBarExtra {
+            MenuBarMenu()
+                .modifier(SceneRoot(model: delegate.model, ui: ui))
+        } label: {
+            MenuBarLabel()
+                .modifier(SceneRoot(model: delegate.model, ui: ui))
+        }
     }
 }
 

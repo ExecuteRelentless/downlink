@@ -94,7 +94,9 @@ public enum TransferText {
         switch p.relocation {
         case .moved?: return ("In \(p.driveName)", "In \(p.driveName)")
         case .failed(let message)?: return ("Couldn't move to \(p.driveName) – \(message)", "Move failed")
-        default: return ("Moving to \(p.driveName)…", "Moving…")
+        default:
+            let pct = row.moveFraction.map { " \(Int(($0 * 100).rounded()))%" } ?? ""
+            return ("Moving to \(p.driveName)…\(pct)", "Moving…\(pct)")
         }
     }
 

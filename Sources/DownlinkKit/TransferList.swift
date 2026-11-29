@@ -28,6 +28,8 @@ public struct TransferRow: Identifiable, Equatable, Sendable {
     public var completedAt: Date?
     /// The drive it is on and what the app is doing about it (`PlacementDecorator`).
     public var placement: Placement?
+    /// How much of a staged item has reached its drive while it moves (0...1), measured by the app.
+    public var moveFraction: Double?
     /// The engine restarted under it and is re-checking the data already on disk.
     public var verifying = false
 
@@ -114,8 +116,55 @@ extension TransferRow {
 /// Downloads that just finished, for the completion sound: they were downloading (or waiting)
 /// on the last poll and are finished or sharing now.
 public enum Completion {
+    /// A staged item counts once it has landed on its drive, not when the download ends.
     public static func newlyFinished(previous: [TransferRow], current: [TransferRow]) -> [String] {
         let wasActive = Set(previous.filter { $0.state == .downloading || $0.state == .queued }.map(\.id))
-        return current.filter { wasActive.contains($0.id) && ($0.state == .finished || $0.state == .seeding) }.map(\.id)
+        let before = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return current.filter { row in
+            if row.placement?.staged == true {
+                guard let old = before[row.id] else { return false }
+                return row.hasLanded && !old.hasLanded
+            }
+            return wasActive.contains(row.id) && (row.state == .finished || row.state == .seeding)
+        }.map(\.id)
+    }
+}
+
+extension TransferRow {
+    /// A staged item that finished downloading and is on its way to its drive.
+    public var isMoving: Bool {
+        guard let p = placement, p.staged, state == .finished || state == .seeding else { return false }
+        switch p.relocation {
+        case .moved?, .failed?: return false
+        default: return true
+        }
+    }
+
+    /// A staged item whose move to its drive is done.
+    public var hasLanded: Bool {
+        if case .moved? = placement?.relocation { return true }
+        return false
+    }
+
+    /// The bar: the move while moving; seeding, finished and missing items fill it.
+    public var barFraction: Double {
+        if isMoving { return moveFraction ?? 0 }
+        return [.seeding, .finished, .missing].contains(state) ? 1 : fraction
+    }
+}
+
+/// Bytes at a path, for a file or a whole folder; 0 when nothing is there yet.
+public enum MoveProgress {
+    public static func bytes(at url: URL) -> Int64 {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
+        if !isDir.boolValue { return (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0 }
+        guard let walk = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in walk {
+            if let v = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true { total += Int64(v.fileSize ?? 0) }
+        }
+        return total
     }
 }
