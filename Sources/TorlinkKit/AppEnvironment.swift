@@ -1,0 +1,33 @@
+import Foundation
+
+/// Where the app keeps things. Tests and verification runs point every path at temp dirs.
+public struct AppEnvironment: Sendable {
+    public var home: URL
+    /// App-owned state: `engine/` (TORLINK_STATE_DIR for torlnk) and `engine.pid`.
+    public var stateRoot: URL
+    public var defaultDownloadDir: URL
+    public var systemDirs: [URL]
+
+    public init(home: URL, stateRoot: URL, defaultDownloadDir: URL, systemDirs: [URL] = ToolLocator.defaultSystemDirs) {
+        self.home = home
+        self.stateRoot = stateRoot
+        self.defaultDownloadDir = defaultDownloadDir
+        self.systemDirs = systemDirs
+    }
+
+    public var engineStateDir: URL { stateRoot.appendingPathComponent("engine", isDirectory: true) }
+    public var pidFile: URL { stateRoot.appendingPathComponent("engine.pid") }
+
+    /// The real app. The state folder is named after the bundle id, never "torlink": the CLI
+    /// already owns ~/Library/Application Support/torlink and APFS is case-insensitive.
+    /// `TORLINK_MAC_STATE_DIR` and `TORLINK_MAC_DOWNLOAD_DIR` override both locations.
+    public static func live(bundleID: String?, processEnvironment: [String: String] = ProcessInfo.processInfo.environment) -> AppEnvironment {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let id = bundleID ?? "com.executerelentless.torlink.debug"
+        let state = processEnvironment["TORLINK_MAC_STATE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appendingPathComponent("Library/Application Support/\(id)", isDirectory: true)
+        let downloads = processEnvironment["TORLINK_MAC_DOWNLOAD_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appendingPathComponent("Downloads/torlink", isDirectory: true)
+        return AppEnvironment(home: home, stateRoot: state, defaultDownloadDir: downloads)
+    }
+}

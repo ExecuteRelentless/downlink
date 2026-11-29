@@ -1,0 +1,10 @@
+{
+  "query": "ubuntu",
+  "category": "tv",
+  "count": 0,
+  "sources": {
+    "eztv": { "ok": false, "count": 0, "error": "timed out after 20s", "code": "timeout" },
+    "tpb-tv": { "ok": false, "count": 0, "error": "fetch failed", "code": "no response" }
+  },
+  "results": []
+}

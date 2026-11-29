@@ -1,0 +1,61 @@
+import Foundation
+
+public enum SearchCategory: String, CaseIterable, Sendable, Identifiable {
+    case all, movies, tv, anime, games
+    public var id: String { rawValue }
+}
+
+public enum SearchError: Error, Equatable {
+    /// torlnk exited without printing a readable document.
+    case failed(exitCode: Int32, stderrTail: String)
+}
+
+/// Runs `torlnk search`. A new search (or `cancel()`) terminates the one in flight, and a
+/// generation token makes sure a superseded search can never deliver its output.
+public actor SearchRunner {
+    public static let timeout = "20s"
+
+    private let torlnk: URL
+    private let environment: [String: String]
+    private var generation = 0
+    private var current: Task<ProcessResult, Error>?
+
+    public init(torlnk: URL, environment: [String: String]) {
+        self.torlnk = torlnk
+        self.environment = environment
+    }
+
+    public func search(query: String, category: SearchCategory) async throws -> SearchDocument {
+        generation += 1
+        let mine = generation
+        current?.cancel()
+
+        var args = ["search", query]
+        if category != .all { args += ["--category", category.rawValue] }
+        args += ["--timeout", Self.timeout]
+        let (torlnk, environment) = (self.torlnk, self.environment)
+        let task = Task { try await ProcessRunner.run(torlnk, args, environment: environment) }
+        current = task
+
+        let result = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard mine == generation else { throw CancellationError() }
+        current = nil
+        // Exit 1 still prints a valid document: it means every source failed.
+        if let doc = try? SearchDocument.decode(result.stdout) { return doc }
+        throw SearchError.failed(exitCode: result.exitCode, stderrTail: Self.tail(result.stderrText))
+    }
+
+    public func cancel() {
+        generation += 1
+        current?.cancel()
+        current = nil
+    }
+
+    static func tail(_ text: String, lines: Int = 20) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+    }
+}
