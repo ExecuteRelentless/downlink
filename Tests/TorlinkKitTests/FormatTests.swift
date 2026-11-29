@@ -18,6 +18,21 @@ import TorlinkKit
         #expect(Format.speed(143_360) == "140 KB/s")
     }
 
+    @Test func rateShowsZero() {
+        #expect(Format.rate(0) == "0 KB/s")
+        #expect(Format.rate(nil) == "0 KB/s")
+        #expect(Format.rate(.infinity) == "0 KB/s")
+        #expect(Format.rate(5_200_000) == "5.0 MB/s")
+        #expect(Format.rate(143_360) == "140 KB/s")
+    }
+
+    @Test func compactRateForTheDockBadge() {
+        #expect(Format.rateCompact(0) == "")
+        #expect(Format.rateCompact(3_250_585) == "3.1 M")
+        #expect(Format.rateCompact(143_360) == "140 K")
+        #expect(Format.rateCompact(512) == "512 B")
+    }
+
     @Test func counts() {
         #expect(Format.count(0) == "0")
         #expect(Format.count(9999) == "9999")

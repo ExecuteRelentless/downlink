@@ -1,0 +1,65 @@
+import Foundation
+
+/// Every line a transfer row (and the inspector) prints about a transfer.
+public enum TransferText {
+    /// The second line: how much is here, and how long the rest takes.
+    public static func progressLine(_ row: TransferRow) -> String {
+        switch row.state {
+        case .downloading: amount(row, eta: true)
+        case .queued, .paused, .failed: amount(row, eta: false)
+        case .unknown: "\(row.progress)%"
+        case .seeding:
+            size(row).map { "\($0), uploaded \(Format.bytes(row.uploaded)) this session" }
+                ?? "Uploaded \(Format.bytes(row.uploaded)) this session"
+        case .finished, .missing: size(row) ?? "Size unknown"
+        }
+    }
+
+    /// The last line: the state, with peers and speed while something moves.
+    public static func statusLine(_ row: TransferRow) -> String {
+        switch row.state {
+        case .downloading where row.peers == 0:
+            row.progress == 0 ? "Finding peers…" : "Stalled – no peers connected"
+        case .downloading: "Downloading from \(Format.peers(row.peers)) – ↓ \(Format.rate(row.downSpeed))"
+        case .queued: "Waiting to download…"
+        case .paused: "Paused"
+        case .failed: "Error: \(row.error ?? "download failed")"
+        case .seeding: "Sharing with \(Format.peers(row.peers)) – ↑ \(Format.rate(row.upSpeed))"
+        case .finished: "Finished – not sharing"
+        case .missing: "Files not found"
+        case .unknown: "Working…"
+        }
+    }
+
+    /// The right-hand text of a compact row.
+    public static func compactStatus(_ row: TransferRow) -> String {
+        switch row.state {
+        case .downloading:
+            if let eta = row.eta { "\(Format.eta(eta)) remaining" }
+            else if row.downSpeed > 0 { "↓ \(Format.rate(row.downSpeed))" }
+            else { "Finding peers…" }
+        case .queued: "Waiting…"
+        case .paused: "Paused"
+        case .failed: "Error"
+        case .seeding: "↑ \(Format.rate(row.upSpeed))"
+        case .finished: "Finished"
+        case .missing: "Files not found"
+        case .unknown: "Working…"
+        }
+    }
+
+    /// "503.90 MB of 1.20 GB (42%) – 4m 12s remaining", or "42%" with no known size.
+    /// "Have" is derived from whole-percent progress, so it steps coarsely.
+    private static func amount(_ row: TransferRow, eta: Bool) -> String {
+        guard let total = size(row) else { return "\(row.progress)%" }
+        let have = Int64(Double(row.totalBytes ?? 0) * Double(row.progress) / 100)
+        let text = "\(Format.bytes(have)) of \(total) (\(row.progress)%)"
+        guard eta, let seconds = row.eta else { return text }
+        return "\(text) – \(Format.eta(seconds)) remaining"
+    }
+
+    private static func size(_ row: TransferRow) -> String? {
+        guard let total = row.totalBytes, total > 0 else { return nil }
+        return Format.bytes(total)
+    }
+}

@@ -18,6 +18,20 @@ public enum Format {
         return String(format: n < 10 && i > 0 ? "%.1f %@" : "%.0f %@", n, units[i])
     }
 
+    /// `speed`, except that nothing moving reads "0 KB/s" so a rate field never blanks.
+    public static func rate(_ bytesPerSecond: Double?) -> String {
+        let text = speed(bytesPerSecond)
+        return text.isEmpty ? "0 KB/s" : text
+    }
+
+    /// "3.1 M", "140 K": `speed` without "/s" and with one-letter units, for the Dock badge; "" at zero.
+    public static func rateCompact(_ bytesPerSecond: Double) -> String {
+        let text = speed(bytesPerSecond)
+        guard let space = text.firstIndex(of: " ") else { return "" }
+        let unit = text[text.index(after: space)...].dropLast(2)
+        return text[..<space] + " " + (unit == "B" ? "B" : String(unit.prefix(1)))
+    }
+
     public static func peers(_ n: Int) -> String { n == 1 ? "1 peer" : "\(n) peers" }
 
     public static func count(_ n: Int) -> String {
