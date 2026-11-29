@@ -21,6 +21,17 @@ public struct Settings {
         nonmutating set { defaults.set(newValue, forKey: "keepSharing") }
     }
 
+    public var lastUpdateCheck: Date? {
+        get { defaults.object(forKey: "lastUpdateCheck") as? Date }
+        nonmutating set { defaults.set(newValue, forKey: "lastUpdateCheck") }
+    }
+
+    /// The newest torlnk the registry reported, so the offer survives relaunches between checks.
+    public var latestKnownTorlnk: SemVer? {
+        get { defaults.string(forKey: "latestKnownTorlnk").flatMap(SemVer.init(parsing:)) }
+        nonmutating set { defaults.set(newValue?.description, forKey: "latestKnownTorlnk") }
+    }
+
     public var torlnkOverride: URL? {
         get { defaults.string(forKey: "torlnkOverride").map { URL(fileURLWithPath: $0) } }
         nonmutating set { defaults.set(newValue?.path, forKey: "torlnkOverride") }

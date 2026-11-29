@@ -1,0 +1,15 @@
+{
+  "query": "ubuntu",
+  "category": "all",
+  "count": 2,
+  "sources": {
+    "yts": { "ok": true, "count": 0, "error": null, "code": null },
+    "newsite": { "ok": true, "count": 1, "error": null, "code": null },
+    "fresh-feed": { "ok": false, "count": 0, "error": "fetch failed", "code": "no response" },
+    "subsplease": { "ok": true, "count": 1, "error": null, "code": null }
+  },
+  "results": [
+    { "infoHash": "6666666666666666666666666666666666666666", "name": "ubuntu-26.04-desktop-amd64.iso", "sizeBytes": 6000000000, "seeders": 0, "leechers": 4, "source": "newsite", "magnet": "magnet:?xt=urn:btih:6666666666666666666666666666666666666666", "added": 1764000000 },
+    { "infoHash": "7777777777777777777777777777777777777777", "name": "[Sub] Show - 01", "sizeBytes": 300000000, "seeders": 0, "leechers": 0, "source": "subsplease", "magnet": "magnet:?xt=urn:btih:7777777777777777777777777777777777777777" }
+  ]
+}

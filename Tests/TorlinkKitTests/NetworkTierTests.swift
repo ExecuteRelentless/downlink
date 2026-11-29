@@ -20,6 +20,7 @@ struct NetworkTierTests {
             home: FileManager.default.homeDirectoryForCurrentUser,
             stateRoot: dir.path("state"), defaultDownloadDir: dir.path("downloads"))
         let model = AppModel(environment: env, defaults: defaults)
+        model.registryFetch = { throw URLError(.cancelled) }
         if let override = InstalledTools.testOverride { model.settings.torlnkOverride = override }
 
         await model.locateTools()

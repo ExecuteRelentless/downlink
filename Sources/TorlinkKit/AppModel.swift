@@ -14,6 +14,13 @@ public enum EnginePhase: Equatable, Sendable {
     case failed(message: String, stderrTail: String)
 }
 
+public enum UpdatePhase: Equatable, Sendable {
+    case idle
+    case running
+    case failed(stderrTail: String)
+    case manual(command: String)
+}
+
 public enum SearchPhase: Equatable, Sendable {
     case idle
     case searching
@@ -46,6 +53,12 @@ public final class AppModel {
     public var notice: String?
     /// Ids added this session but not yet in a snapshot, so the Download button flips at once.
     public private(set) var pendingIds: Set<String> = []
+
+    /// A newer torlnk on npm, offered with an Update button (never run automatically).
+    public private(set) var availableUpdate: SemVer?
+    public private(set) var updatePhase: UpdatePhase = .idle
+    /// Swapped in tests; the real one asks registry.npmjs.org.
+    @ObservationIgnored public var registryFetch: @Sendable () async throws -> Data = UpdateCheck.fetchRegistry
 
     /// Set by the window: polling backs off while it is hidden.
     public var windowVisible = true {
@@ -83,6 +96,7 @@ public final class AppModel {
             return
         }
         toolPhase = .ready(tools)
+        Task { await checkForUpdateIfDue(tools) }
         searchRunner = SearchRunner(torlnk: tools.torlnk, environment: tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir))
         await startEngine(tools)
     }
@@ -90,6 +104,40 @@ public final class AppModel {
     public func useTorlnk(at url: URL) async {
         settings.torlnkOverride = url
         await locateTools()
+    }
+
+    /// The installed torlnk when its major version is newer than the app was tested with.
+    public var untestedTorlnk: SemVer? {
+        guard case .ready(let tools) = toolPhase, ToolLocator.isUntested(tools.torlnkVersion) else { return nil }
+        return tools.torlnkVersion
+    }
+
+    // MARK: Updating torlink
+
+    private func checkForUpdateIfDue(_ tools: Tools) async {
+        if UpdateCheck.isDue(lastCheck: settings.lastUpdateCheck) {
+            settings.lastUpdateCheck = Date()
+            if let latest = await UpdateCheck.latest(installed: tools.torlnkVersion, fetch: registryFetch) {
+                settings.latestKnownTorlnk = latest
+            }
+        }
+        availableUpdate = settings.latestKnownTorlnk.flatMap { $0 > tools.torlnkVersion ? $0 : nil }
+    }
+
+    /// The Update button: npm install, then find the tools again and restart the engine.
+    public func runUpdate() async {
+        guard case .ready(let tools) = toolPhase, updatePhase != .running else { return }
+        updatePhase = .running
+        switch await TorlinkUpdater(tools: tools).update() {
+        case .updated:
+            updatePhase = .idle
+            availableUpdate = nil
+            await locateTools()
+        case .failed(let tail):
+            updatePhase = .failed(stderrTail: tail)
+        case .manual(let command):
+            updatePhase = .manual(command: command)
+        }
     }
 
     // MARK: Engine

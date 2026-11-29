@@ -232,7 +232,7 @@ private struct SwarmCell: View {
     let result: SearchResult
 
     var body: some View {
-        if Sources.healthUnknown.contains(result.source) && result.seeders == 0 {
+        if !Sources.seedsKnown(result) {
             Text("–").foregroundStyle(.secondary)
                 .help("This source doesn't report swarm health")
                 .accessibilityLabel("Seeds unknown")

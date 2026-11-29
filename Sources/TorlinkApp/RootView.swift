@@ -48,7 +48,21 @@ struct RootView: View {
                 FooterBar()
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let version = model.untestedTorlnk {
+                Text("torlink \(version.description) is newer than this app was tested with. Most things should work.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(.yellow.opacity(0.12))
+                    .overlay(alignment: .bottom) { Divider() }
+            }
+        }
         .toolbar {
+            if let version = model.availableUpdate {
+                ToolbarItem(placement: .automatic) { UpdateButton(version: version) }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     addSheet = AddRequest(prefill: AddMagnetSheet.clipboardMagnet() ?? "")

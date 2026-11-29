@@ -6,6 +6,16 @@ public struct Tools: Equatable, Sendable {
     public var torlnkVersion: SemVer
     public var nodeVersion: SemVer
 
+    public init(torlnk: URL, node: URL, torlnkVersion: SemVer, nodeVersion: SemVer) {
+        self.torlnk = torlnk
+        self.node = node
+        self.torlnkVersion = torlnkVersion
+        self.nodeVersion = nodeVersion
+    }
+
+    /// npm installed beside node.
+    public var npm: URL { node.deletingLastPathComponent().appendingPathComponent("npm") }
+
     /// PATH for anything that runs torlnk: its shebang is `#!/usr/bin/env node`.
     public var searchPath: String { Self.searchPath(torlnk: torlnk, node: node) }
 
@@ -32,6 +42,9 @@ public enum ToolLocator {
     public static let minimumNode = SemVer(22, 0, 0)
     /// The torlnk version this app was verified against.
     public static let minimumTorlnk = SemVer(1, 11, 1)
+    /// A newer major than the app was verified against: still run it, but say so.
+    public static func isUntested(_ version: SemVer) -> Bool { version.major > minimumTorlnk.major }
+
     public static let defaultSystemDirs = [URL(fileURLWithPath: "/opt/homebrew/bin"), URL(fileURLWithPath: "/usr/local/bin")]
 
     public static func locate(

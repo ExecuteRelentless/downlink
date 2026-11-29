@@ -15,6 +15,17 @@ swift scripts/make-icon.swift  # redraws Support/AppIcon.icns
 
 Both bundles are ad-hoc signed, so macOS asks again for Downloads-folder and local-network access after each rebuild. The Debug build keeps its state apart from the release build because the bundle id differs.
 
+## Updating torlink
+
+Search sources are compiled into torlnk, so the app follows whatever torlnk is installed: a new or fixed source arrives by updating torlnk. Once a day the app asks registry.npmjs.org for the latest version and, when it is newer, offers an Update button in the toolbar (it never updates on its own). The button runs, with the npm beside your node:
+
+```sh
+npm install -g torlnk@latest --ignore-scripts
+npm rebuild node-datachannel   # in "$(npm root -g)/torlnk"; best effort
+```
+
+`--ignore-scripts` is needed because a plain `npm i -g torlnk` (and `torlnk update`) can fail on a dependency's `npx only-allow pnpm` preinstall. When the install folder isn't writable (root-owned `/usr/local`, nix), the app shows the command to copy instead. A torlnk whose major version is above 1 runs with a one-line "newer than tested" note.
+
 ## Where things live
 
 - Engine state: `~/Library/Application Support/<bundle id>/engine` (passed to torlnk as `TORLINK_STATE_DIR`), plus `engine.pid` beside it. Never torlink's own `~/Library/Application Support/torlink`.
