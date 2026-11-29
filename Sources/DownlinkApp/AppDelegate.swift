@@ -125,6 +125,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// .torrent files double-clicked in Finder and magnet links clicked in a browser.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        model.open(urls)
+        // Show where it landed: the transfer list, in front.
+        MainWindowState.shared.showingSearch = false
+        NSApp.activate()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         observeBadge()
         model.onFinished = { _ in NSSound(named: "Glass")?.play() }

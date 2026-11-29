@@ -98,3 +98,20 @@ import DownlinkKit
         #expect(Completion.newlyFinished(previous: [row("e", .downloading)], current: [row("e", .seeding)]) == ["e"])
     }
 }
+
+// Owner 2026-11-29: "save a copy of the magnet file in the same folder and clicking it should
+// open in downlink".
+@Suite struct TorrentFileTests {
+    @Test func theCopyIsNamedAfterTheTorrentAndSafeForAnyDrive() {
+        let folder = URL(fileURLWithPath: "/Volumes/Spare", isDirectory: true)
+        #expect(TorrentCopy.destination(name: "Sintel (2010) [720p]", folder: folder).path == "/Volumes/Spare/Sintel (2010) [720p].torrent")
+        #expect(TorrentCopy.destination(name: "AC/DC: Live?", folder: folder).lastPathComponent == "AC-DC- Live-.torrent")
+        #expect(TorrentCopy.destination(name: "  ", folder: folder).lastPathComponent == "download.torrent")
+    }
+
+    @Test func linksAndFilesOpenedFromFinderOrABrowserAreRecognised() {
+        #expect(ExternalOpen.classify(URL(string: "magnet:?xt=urn:btih:abc&dn=x")!) == .magnet("magnet:?xt=urn:btih:abc&dn=x"))
+        #expect(ExternalOpen.classify(URL(fileURLWithPath: "/Users/me/Downloads/a.TORRENT")) == .torrentFile(URL(fileURLWithPath: "/Users/me/Downloads/a.TORRENT")))
+        #expect(ExternalOpen.classify(URL(string: "https://example.com")!) == nil)
+    }
+}

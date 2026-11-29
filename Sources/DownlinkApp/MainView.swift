@@ -21,10 +21,15 @@ struct MainView: View {
         @Bindable var ui = ui
         let rows = rows
         VStack(spacing: 0) {
-            if showFilterBar { FilterBar() }
-            Banners()
-            TransferListView(rows: rows)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if ui.showingSearch {
+                SearchView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                if showFilterBar { FilterBar() }
+                Banners()
+                TransferListView(rows: rows)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             NoticeBar()
             if showStatusBar { StatusBar(shown: rows.count) }
         }

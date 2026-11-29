@@ -24,7 +24,7 @@ struct TransferCommands: Commands {
             Button("Open Magnet Link…") { ui.openMagnetSheet() }
                 .keyboardShortcut("u")
                 .disabled(!running)
-            Button("Find Torrents…") { openWindow(id: "search") }
+            Button("Find Torrents…") { ui.showingSearch = true }
                 .keyboardShortcut("f")
                 .disabled(!running)
             Divider()
@@ -156,7 +156,7 @@ struct TransferContextMenu: View {
         if ids.isEmpty {
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }
             Button("Open Magnet Link…") { ui.openMagnetSheet() }
-            Button("Find Torrents…") { openWindow(id: "search") }
+            Button("Find Torrents…") { ui.showingSearch = true }
             Divider()
             Button("Show Inspector") { openWindow(id: "inspector") }
         } else {

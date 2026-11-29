@@ -77,7 +77,7 @@ struct TransferListView: View {
         } description: {
             Text("Find something to download, open a .torrent file, or paste a magnet link. \(PrivacyNote.exposure)")
         } actions: {
-            Button("Find Torrents") { openWindow(id: "search") }
+            Button("Find Torrents") { ui.showingSearch = true }
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.enginePhase != .running)
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }

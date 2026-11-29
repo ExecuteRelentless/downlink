@@ -71,6 +71,8 @@ public final class AppModel {
     public private(set) var transfers: [TransferRow] = []
     /// Moves in flight: how much has reached the drive, by item id.
     @ObservationIgnored private var moveFractions: [String: Double] = [:]
+    @ObservationIgnored private var pendingOpens: [ExternalOpen] = []
+    @ObservationIgnored private var torrentCopied: Set<String> = []
     public private(set) var totals = TransferTotals.zero
     /// Settings' "Show transfer speeds on the Dock icon". Observable, unlike `settings`.
     public var dockBadge: Bool {
@@ -396,6 +398,10 @@ public final class AppModel {
             let api = DownlinkAPI(endpoint: endpoint)
             self.api = api
             enginePhase = .running
+            // Links or files opened before the engine was up (a click that launched the app).
+            let waiting = pendingOpens
+            pendingOpens = []
+            waiting.forEach(handle)
             let (resume, startSeeding) = afterStart
             afterStart = ([], [])
             if resume.isEmpty && startSeeding.isEmpty {
@@ -546,6 +552,7 @@ public final class AppModel {
         markVerifying(&rows)
         for i in rows.indices { rows[i].moveFraction = moveFractions[rows[i].id] }
         driveRelocations(rows)
+        saveTorrentCopies(rows)
         if transfers != rows {
             let finished = Completion.newlyFinished(previous: transfers, current: rows)
             transfers = rows
@@ -566,6 +573,41 @@ public final class AppModel {
     public func isKnown(_ id: String) -> Bool {
         let id = id.lowercased()
         return pendingIds.contains(id) || downloads.contains { $0.id == id } || finished.contains { $0.id == id }
+    }
+
+    /// A magnet link or .torrent file opened from Finder or a browser; held until the engine runs.
+    public func open(_ urls: [URL]) {
+        for item in urls.compactMap(ExternalOpen.classify) {
+            if enginePhase == .running { handle(item) } else { pendingOpens.append(item) }
+        }
+    }
+
+    private func handle(_ item: ExternalOpen) {
+        switch item {
+        case .magnet(let link): addMagnet(link)
+        case .torrentFile(let url): addTorrentFile(url)
+        }
+    }
+
+    /// Each download's .torrent, copied beside it once torlink has it (once per item and launch).
+    private func saveTorrentCopies(_ rows: [TransferRow]) {
+        let cache = environment.engineStateDir.appendingPathComponent("data/torrents", isDirectory: true)
+        for row in rows where !torrentCopied.contains(row.id) {
+            // A staged item's folder is on its drive: copy only once the item has landed there.
+            if row.placement?.staged == true, !row.hasLanded { continue }
+            guard let dir = ledger[row.id]?.requestedDir ?? row.dir, isConnected(URL(fileURLWithPath: dir)) else { continue }
+            let source = cache.appendingPathComponent("\(row.id).torrent")
+            guard FileManager.default.fileExists(atPath: source.path) else { continue }
+            let target = TorrentCopy.destination(name: row.name, folder: URL(fileURLWithPath: dir, isDirectory: true))
+            let id = row.id
+            torrentCopied.insert(id)
+            Task { [weak self] in
+                let ok = await Task.detached {
+                    FileManager.default.fileExists(atPath: target.path) || (try? FileManager.default.copyItem(at: source, to: target)) != nil
+                }.value
+                if !ok { self?.torrentCopied.remove(id) }   // try again on a later refresh
+            }
+        }
     }
 
     /// A magnet link or info hash typed, pasted or dropped. `destination` nil is the default.

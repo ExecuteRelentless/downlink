@@ -73,12 +73,15 @@ struct TransferToolbar: ToolbarContent {
             ToolbarItem(placement: .automatic) { UpdateButton(version: version) }
         }
         ToolbarItem(placement: .automatic) {
-            Button { openWindow(id: "search") } label: {
-                Label("Find Torrents", systemImage: "magnifyingglass")
-                    .labelStyle(.titleAndIcon)
+            Button { ui.showingSearch.toggle() } label: {
+                if ui.showingSearch {
+                    Label("Transfers", systemImage: "list.bullet").labelStyle(.titleAndIcon)
+                } else {
+                    Label("Find Torrents", systemImage: "magnifyingglass").labelStyle(.titleAndIcon)
+                }
             }
-            .help("Search every source for something to download")
-            .disabled(!running)
+            .help(ui.showingSearch ? "Back to your transfers" : "Search every source for something to download")
+            .disabled(!running && !ui.showingSearch)
         }
         ToolbarItem(placement: .automatic) {
             Button { ui.toggleQuickLook(ui.selection, model) } label: {

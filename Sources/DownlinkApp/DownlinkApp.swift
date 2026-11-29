@@ -19,13 +19,6 @@ struct DownlinkApp: App {
         .windowToolbarStyle(.unified)
         .commands { TransferCommands(model: delegate.model, ui: ui) }
 
-        Window("Find Torrents", id: "search") {
-            SearchView()
-                .modifier(SceneRoot(model: delegate.model, ui: ui))
-                .frame(minWidth: 760, minHeight: 460)
-        }
-        .defaultSize(width: 860, height: 560)
-
         UtilityWindow("Transfer Inspector", id: "inspector") {
             InspectorView()
                 .modifier(SceneRoot(model: delegate.model, ui: ui))

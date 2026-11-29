@@ -64,6 +64,10 @@ swift scripts/make-icon.swift   # redraws Support/AppIcon.icns
 
 Both bundles are ad-hoc signed, so macOS asks again for Downloads-folder and local-network access after each rebuild. The Debug build keeps its state apart from the release build because the bundle id differs.
 
+## .torrent files and magnet links
+
+Each download's `.torrent` is saved beside it (for a USB or online drive, once the file has moved there). Downlink can open `.torrent` files and `magnet:` links: if it isn't already the default, select a `.torrent` file in Finder, choose File > Get Info, set Open with to Downlink and click Change All; for magnet links, your browser asks the first time you click one.
+
 ## Search
 
 All searches the 4 categories (games, movies, TV, anime) side by side and shows each one's results as it answers, because `torlnk search` prints nothing until its slowest source is done. Each source gets 8 seconds. Results come most seeded first, one row per torrent. A pasted release name with dots or underscores ("big.buck.bunny") is searched with spaces; a magnet link or info hash typed in the field is added instead of searched.

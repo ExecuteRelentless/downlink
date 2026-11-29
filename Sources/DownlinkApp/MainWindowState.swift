@@ -39,6 +39,8 @@ final class MainWindowState {
     var selection: Set<String> = []
     var filter: TransferFilter = .all
     var filterText = ""
+    /// Find Torrents shows in the main window instead of the list (owner 2026-11-29: no separate window).
+    var showingSearch = false
     var addSheet: AddRequest?
     var pendingRemoval: PendingRemoval?
     var quickLookURL: URL?

@@ -168,3 +168,25 @@ public enum MoveProgress {
         return total
     }
 }
+
+/// The .torrent copy saved beside a download (owner 2026-11-29), named after the torrent and
+/// safe on any drive (FAT and exFAT refuse : ? * " < > | and a slash is a folder anywhere).
+public enum TorrentCopy {
+    public static func destination(name: String, folder: URL) -> URL {
+        var base = name.map { "/\\:?*\"<>|".contains($0) ? "-" : String($0) }.joined()
+        base = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        return folder.appendingPathComponent((base.isEmpty ? "download" : base) + ".torrent")
+    }
+}
+
+/// What Finder or a browser handed the app: a magnet link or a .torrent file.
+public enum ExternalOpen: Equatable, Sendable {
+    case magnet(String)
+    case torrentFile(URL)
+
+    public static func classify(_ url: URL) -> ExternalOpen? {
+        if url.scheme?.lowercased() == "magnet" { return .magnet(url.absoluteString) }
+        if url.isFileURL, url.pathExtension.lowercased() == "torrent" { return .torrentFile(url) }
+        return nil
+    }
+}
