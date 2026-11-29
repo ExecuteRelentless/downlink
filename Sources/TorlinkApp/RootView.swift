@@ -30,8 +30,9 @@ struct RootView: View {
         NavigationSplitView {
             List(selection: $pane) {
                 Label("Search", systemImage: "magnifyingglass").tag(Pane.search)
-                Label("Downloads", systemImage: "arrow.down.circle").tag(Pane.downloads)
+                Label("Downloads", systemImage: "arrow.down.circle")
                     .badge(model.downloads.count)
+                    .tag(Pane.downloads) // after .badge: a tag inside the badge leaves the row unselectable
                 Label("Finished", systemImage: "checkmark.circle").tag(Pane.finished)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
