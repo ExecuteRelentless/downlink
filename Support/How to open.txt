@@ -1,0 +1,20 @@
+How to open Torlink
+
+Torlink is free and not signed by Apple, so macOS asks you to confirm it once.
+
+1. Drag Torlink onto the Applications folder in this window.
+2. Open Torlink from Applications. macOS says "Torlink" Not Opened. Click Done.
+3. Open System Settings > Privacy & Security. Under Security it says
+   "Torlink" was blocked to protect your Mac. Click Open Anyway.
+   (The button stays for about an hour after step 2.)
+4. In the "Open Torlink?" box, click Open Anyway, then enter your password
+   or use Touch ID.
+
+You do this once for each copy of the app you download. Updates to torlink
+inside the app never ask again.
+
+If macOS says Torlink "is damaged and can't be opened", the download was
+cut short. Download it again.
+
+Prefer Terminal? Instead of steps 2 to 4, run:
+  xattr -dr com.apple.quarantine /Applications/Torlink.app

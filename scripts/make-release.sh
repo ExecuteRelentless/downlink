@@ -1,0 +1,60 @@
+#!/bin/sh
+# Build the release DMG and its checksum into build.nosync/; never publishes anything.
+#   scripts/make-release.sh              universal (arm64 + x86_64)
+#   ARCHS=arm64 scripts/make-release.sh  thin, smaller download, Apple silicon only
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/engine/versions.env"
+cache="${TORLINK_BUILD_CACHE:-$HOME/Library/Caches/Torlink/build}"
+
+if pgrep -f 'Torlink \(Debug\)\.app/Contents/MacOS/Torlink' >/dev/null || pgrep -f 'Torlink\.app/Contents/MacOS/Torlink' >/dev/null; then
+  echo "make-release: Torlink is running; quit it first" >&2
+  exit 1
+fi
+
+archs="${ARCHS:-arm64 x86_64}"
+ARCHS="$archs" "$root/scripts/build-app.sh" release >/dev/null
+# The copy signed off iCloud; build.nosync's copy carries the file provider's folder tags.
+app="$cache/app/Torlink.app"
+codesign --verify --deep --strict "$app"
+codesign -dv "$app/Contents/Helpers/node" 2>&1 | grep -q '^TeamIdentifier=HX7739G8FX$' \
+  || { echo "make-release: Helpers/node lost its nodejs.org signature" >&2; exit 1; }
+
+# The bundled engine answers on every slice this Mac can run.
+want="$(sed -n 's/.*"torlnk":"\([^"]*\)".*/\1/p' "$app/Contents/Resources/engine/engine.json")"
+state="$(mktemp -d)"
+trap 'rm -rf "$state"' EXIT
+for arch in $(lipo -archs "$app/Contents/Helpers/node"); do
+  if [ "$arch" = x86_64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+    echo "make-release: no Rosetta, x86_64 slice not run" >&2
+    continue
+  fi
+  got="$(env -i PATH="$app/Contents/Helpers:/usr/bin:/bin" HOME="$HOME" TORLINK_STATE_DIR="$state" \
+    TORLINK_NO_UPDATE_CHECK=1 TORLINK_NO_WEBRTC=1 \
+    arch "-$arch" "$app/Contents/Helpers/node" "$app/Contents/Resources/engine/node_modules/torlnk/dist/cli.cjs" --version 2>/dev/null)"
+  case "$got" in *"$want"*) echo "make-release: $arch: $got" >&2 ;; *) echo "make-release: $arch --version gave '$got'" >&2; exit 1 ;; esac
+done
+
+suffix=""
+[ "$archs" = "arm64" ] && suffix="-arm64"
+name="Torlink-$APP_VERSION$suffix"
+stage="$cache/dmg/$name"
+rm -rf "$stage" && mkdir -p "$stage"
+cp -cR "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+cp "$root/Support/How to open.txt" "$stage/"
+dmg="$cache/dmg/$name.dmg"
+rm -f "$dmg"
+hdiutil create -quiet -volname "Torlink $APP_VERSION" -srcfolder "$stage" -fs HFS+ -format ULMO "$dmg"
+hdiutil verify -quiet "$dmg"
+
+mkdir -p "$root/build.nosync"
+cp "$dmg" "$root/build.nosync/$name.dmg"
+(cd "$root/build.nosync" && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
+rm -rf "$stage" "$dmg"
+
+echo "$root/build.nosync/$name.dmg"
+cat "$root/build.nosync/$name.dmg.sha256"
+echo
+echo "To publish (not run):"
+echo "  gh release create v$APP_VERSION \"build.nosync/$name.dmg\" \"build.nosync/$name.dmg.sha256\" --repo ExecuteRelentless/downlink"
