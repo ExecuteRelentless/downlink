@@ -7,6 +7,9 @@ struct Banners: View {
 
     var body: some View {
         if model.showRecoveredBanner { RecoveredBanner() }
+        ForEach(model.disconnectedDrives, id: \.name) { drive in
+            DriveAwayBanner(name: drive.name, paused: drive.paused)
+        }
         if let version = model.untestedTorlnk {
             Text("Untested torlink version \(version.description): newer than this app was built for. It still runs; report anything odd.")
                 .font(.callout)
@@ -38,6 +41,28 @@ private struct RecoveredBanner: View {
         .padding(.vertical, 8)
         .background(.orange.opacity(0.10))
         .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// One per drive that went away with downloads on it; gone when it comes back.
+private struct DriveAwayBanner: View {
+    let name: String
+    let paused: Int
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "externaldrive.badge.xmark").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("\(DestinationText.quoted(name)) isn't connected. \(paused == 1 ? "1 download is" : "\(paused) downloads are") paused and will carry on when it's back.")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.background.secondary)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -54,13 +54,16 @@ struct TransferCommands: Commands {
                 .disabled(ui.selection.isEmpty)
             Button("Remove and Delete Files…") { ui.requestRemoval(of: ui.selection, deleteFiles: true, model) }
                 .keyboardShortcut(.delete, modifiers: [.command, .option])
-                .disabled(ui.selection.isEmpty)
+                .disabled(!model.can(.delete, ui.selection))
             Button("Remove All Finished From List") { ui.remove(finishedIds, deleteFiles: false, model) }
                 .disabled(finishedIds.isEmpty)
             Divider()
             Button("Show in Finder") { ui.selectedRows(model).forEach { ui.reveal($0, model) } }
                 .keyboardShortcut("r")
                 .disabled(ui.selection.isEmpty)
+            if let drive = model.activeDrive(ui.selection) {
+                Button("Pause Downloads on \(DestinationText.quoted(drive.name))") { model.pauseDownloads(on: drive) }
+            }
             Divider()
             Button("Pause All") { model.apply(.pause, to: allIds) }
                 .keyboardShortcut(".", modifiers: [.command, .option])
@@ -178,6 +181,11 @@ struct TransferContextMenu: View {
             Divider()
             Button("Remove From List") { ui.requestRemoval(of: ids, deleteFiles: false, model) }
             Button("Remove and Delete Files…") { ui.requestRemoval(of: ids, deleteFiles: true, model) }
+                .disabled(!model.can(.delete, ids))
+            if let drive = model.activeDrive(ids) {
+                Divider()
+                Button("Pause Downloads on \(DestinationText.quoted(drive.name))") { model.pauseDownloads(on: drive) }
+            }
             Divider()
             Button("Show Inspector") {
                 if !ids.isSubset(of: ui.selection) { ui.selection = ids }

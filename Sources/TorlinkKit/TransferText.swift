@@ -78,10 +78,14 @@ public enum TransferText {
                 return ("Paused – not enough space on \(drive) (needs \(Format.size(need)), \(Format.size(free)) free)", "Not enough space")
             case .fileTooLarge(_, _, let limit):
                 return ("Paused – \(drive) can't hold files over \(Format.size(limit + 1))", "File too large")
-            case .disconnected, .ejecting:
-                break
+            case .disconnected:
+                return ("Paused – \(drive) isn't connected", "Drive not connected")
+            case .ejecting:
+                return ("Paused – safe to eject \(drive)", "Paused")
             }
         }
+        if row.state == .failed, p.hold == .disconnected { return ("\(drive) isn't connected", "Drive not connected") }
+        if row.state == .finished, !p.connected { return ("On \(drive) – not connected", "Not connected") }
         guard p.staged, [.finished, .seeding].contains(row.state) else { return nil }
         switch p.relocation {
         case .moved?: return ("In \(p.driveName)", "In \(p.driveName)")

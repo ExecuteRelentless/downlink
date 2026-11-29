@@ -96,9 +96,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Drives coming and going, forwarded to the model; a re-scan on activation catches any
+    /// notification missed while the app was busy.
+    private func observeVolumes() {
+        let center = NSWorkspace.shared.notificationCenter
+        let events: [(Notification.Name, @Sendable (URL) -> AppModel.VolumeEvent)] = [
+            (NSWorkspace.willUnmountNotification, AppModel.VolumeEvent.willUnmount),
+            (NSWorkspace.didUnmountNotification, AppModel.VolumeEvent.didUnmount),
+            (NSWorkspace.didMountNotification, AppModel.VolumeEvent.didMount),
+        ]
+        for (name, event) in events {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+                let change = event(url)
+                MainActor.assumeIsolated {
+                    guard let model = self?.model else { return }
+                    Task { await model.volumesChanged(change) }
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let model = self?.model else { return }
+                Task { await model.rescanVolumes() }
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         observeBadge()
         observeAlerts()
+        observeVolumes()
         // Poll slower while no window can be seen (minimised, hidden, covered).
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main

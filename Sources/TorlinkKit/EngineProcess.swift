@@ -159,7 +159,7 @@ public actor EngineProcess {
 
     /// A previous run's serve is still alive (the app was killed before its watchdog fired,
     /// or the pipe trick failed): stop it before two engines share one state dir.
-    static func sweepOrphan(pidFile: URL) async {
+    public static func sweepOrphan(pidFile: URL) async {
         guard let pid = readPid(pidFile), kill(pid, 0) == 0 else { return }
         guard let result = try? await ProcessRunner.run(
             URL(fileURLWithPath: "/bin/ps"), ["-o", "command=", "-p", String(pid)], timeout: .seconds(3)) else { return }

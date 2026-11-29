@@ -46,6 +46,12 @@ struct StatusBar: View {
                 set: { model.setKeepSharing($0) }))
             Button("Stop All Sharing") { model.stopAllSharing() }
                 .disabled(model.sharingCount == 0)
+            Menu("Pause Downloads on Drive") {
+                ForEach(model.activeDrives, id: \.self) { drive in
+                    Button(drive.name) { model.pauseDownloads(on: drive) }
+                }
+            }
+            .disabled(model.activeDrives.isEmpty)
             Divider()
             Button("Show Downloads Folder") { NSWorkspace.shared.open(model.downloadDir) }
             Button("Settings…") { openSettings() }

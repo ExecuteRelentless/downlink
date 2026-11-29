@@ -110,7 +110,10 @@ final class MainWindowState {
         }
     }
 
-    static func isOpenable(_ row: TransferRow) -> Bool { row.state == .finished || row.state == .seeding }
+    /// Finished and on a drive that is there.
+    static func isOpenable(_ row: TransferRow) -> Bool {
+        (row.state == .finished || row.state == .seeding) && row.placement?.connected != false
+    }
 
     /// Whether Quick Look has something to try. Cheap enough for menus, which re-evaluate on
     /// every poll: no disk access.

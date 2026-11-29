@@ -109,7 +109,12 @@ public final class AppModel {
     @ObservationIgnored private var relocating: Set<String> = []
     @ObservationIgnored private var stopRequested: Set<String> = []
     /// Swapped in tests; the real one asks macOS.
-    @ObservationIgnored public var mountedVolumes: @Sendable () -> [String] = Volumes.mountedPaths
+    @ObservationIgnored public var mountedVolumes: @Sendable () -> [VolumeIdentity] = Volumes.mounted
+    /// What launch repair said to resume and start sharing once the engine is up.
+    @ObservationIgnored private var afterStart = (resume: Set<String>(), startSeeding: Set<String>())
+    /// Cached existence of finished items' files, checked off the main actor (D11).
+    @ObservationIgnored private var existence: [String: (exists: Bool, at: ContinuousClock.Instant)] = [:]
+    @ObservationIgnored private var existenceCheck: Task<Void, Never>?
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         let settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
@@ -208,9 +213,19 @@ public final class AppModel {
             let endpoint = try await engine.start()
             // A Restart, folder change or update started another engine meanwhile.
             guard generation == engineGeneration else { _ = await engine.stop(); return }
-            api = TorlinkAPI(endpoint: endpoint)
+            let api = TorlinkAPI(endpoint: endpoint)
+            self.api = api
             enginePhase = .running
-            refreshSoon()
+            let (resume, startSeeding) = afterStart
+            afterStart = ([], [])
+            if resume.isEmpty && startSeeding.isEmpty {
+                refreshSoon()
+            } else {
+                perform { api in
+                    for id in resume { try? await api.control(id: id, action: .resume) }
+                    for id in startSeeding { try? await api.control(id: id, action: .startSeed) }
+                }
+            }
         } catch {
             guard generation == engineGeneration else { return }
             enginePhase = .failed(
@@ -236,11 +251,21 @@ public final class AppModel {
     }
 
     /// Before every spawn: pick `--to` so the engine never starts on a drive that is gone.
+    /// Also the launch repair (D7): after the orphan sweep, with no engine running, pause what
+    /// is on a drive that is gone and repair or rebase what came back.
     private func prepareSpawn() async {
-        let mounted = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
-        mountedPaths = mounted
+        await EngineProcess.sweepOrphan(pidFile: environment.pidFile)
+        let mounted = await scanVolumes()
+        let dataDir = environment.engineStateDir.appendingPathComponent("data", isDirectory: true)
+        let current = ledger
+        let plan = await Task.detached { LaunchRepair.run(dataDir: dataDir, ledger: current, mounted: mounted) }.value
+        if plan.ledger != ledger {
+            ledger = plan.ledger
+            saveLedger()
+        }
+        afterStart = (plan.resume, plan.startSeeding)
         let choice = EngineDirResolver.resolve(
-            last: settings.lastEngineDir, default: downloadDir, fallback: environment.defaultDownloadDir, mounted: mounted)
+            last: settings.lastEngineDir, default: downloadDir, fallback: environment.defaultDownloadDir, mounted: mountedPaths)
         engineDir = choice.dir
         if choice.defaultUnavailable { notice = defaultUnavailableNotice }
     }
@@ -315,8 +340,9 @@ public final class AppModel {
         if finished != result.finished { finished = result.finished }
         sharingCount = result.sharingCount
         uploadRate = result.uploadRate
-        let missing = Set(result.finished.filter { !exists($0) }.map(\.id))
-        let missingFinal = Set(result.finished.filter { movedPath($0.id).map { !FileManager.default.fileExists(atPath: $0) } ?? false }.map(\.id))
+        let missing = Set(result.finished.filter { !cachedExists($0) }.map(\.id))
+        let missingFinal = Set(result.finished.filter { movedPath($0.id) != nil && !cachedExists($0) }.map(\.id))
+        checkExistence(result.finished)
         let rows = PlacementDecorator.apply(
             TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing),
             ledger: ledger, mounted: mountedPaths, missingFinal: missingFinal)
@@ -426,8 +452,12 @@ public final class AppModel {
         func drop() { if let id = source.id { pendingIds.remove(id) } }
         let explicit = destination != nil
         var target = (destination ?? downloadDir).standardizedFileURL
-        let mounted = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
-        mountedPaths = mounted
+        let mounted = await scanVolumes().map(\.mountPath)
+        if explicit, !EngineDirResolver.isReachable(target.path, mounted: mounted) {
+            let drive = DestinationText.driveName(ofPath: target.path) ?? target.lastPathComponent
+            _ = await ask(DriveAlert(title: "\(DestinationText.quoted(drive)) isn't connected.", message: "Connect it, or choose another place.", buttons: [.ok]))
+            return drop()
+        }
         if !explicit, !EngineDirResolver.isReachable(target.path, mounted: mounted) {
             target = environment.defaultDownloadDir
             if let drive = DestinationText.driveName(ofPath: downloadDir.path) {
@@ -514,7 +544,7 @@ public final class AppModel {
 
     /// Refreshes `places` for the default folder and the recents, and `mountedPaths`.
     public func inspectPlaces() async {
-        mountedPaths = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
+        await scanVolumes()
         for url in [downloadDir] + recentDestinations where isConnected(url) { _ = await inspect(url) }
     }
 
@@ -842,6 +872,47 @@ public final class AppModel {
         FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name)
     }
 
+    /// The cached answer; unknown counts as there until the background check says otherwise.
+    private func cachedExists(_ row: FinishedRow) -> Bool {
+        existence[row.id]?.exists ?? true
+    }
+
+    /// Re-checks stale entries off the main actor: every poll for the home disk, every 10 s for
+    /// a network share, never while the drive is away. A change polls again to show it.
+    private func checkExistence(_ rows: [FinishedRow]) {
+        guard existenceCheck == nil else { return }
+        let now = ContinuousClock.now
+        var due: [(id: String, dir: String, name: String, final: String?)] = []
+        for row in rows {
+            let entry = ledger[row.id]
+            let final = movedPath(row.id)
+            let dir = folder(for: row).path
+            guard EngineDirResolver.isReachable(final ?? dir, mounted: mountedPaths) else { continue }
+            let ttl: Duration = entry?.kind == .network ? .seconds(10) : .zero
+            if let cached = existence[row.id], now - cached.at < ttl { continue }
+            due.append((row.id, dir, row.name, final))
+        }
+        guard !due.isEmpty else { return }
+        let batch = due
+        existenceCheck = Task { [weak self] in
+            let found = await Task.detached { [batch] in
+                batch.map { item in
+                    (item.id, item.final.map { FileManager.default.fileExists(atPath: $0) }
+                        ?? (FinishedItemLocator.path(dir: item.dir, name: item.name) != nil))
+                }
+            }.value
+            guard let self else { return }
+            self.existenceCheck = nil
+            let stamp = ContinuousClock.now
+            var changed = false
+            for (id, exists) in found {
+                if self.existence[id]?.exists ?? true != exists { changed = true }
+                self.existence[id] = (exists, stamp)
+            }
+            if changed { self.refreshSoon() }
+        }
+    }
+
     public func exists(_ row: FinishedRow) -> Bool {
         if let final = movedPath(row.id) { return FileManager.default.fileExists(atPath: final) }
         return FinishedItemLocator.path(dir: folder(for: row).path, name: row.name) != nil
@@ -888,5 +959,142 @@ public final class AppModel {
         searchTask = nil
         if let runner = searchRunner { Task { await runner.cancel() } }
         searchPhase = .idle
+    }
+}
+
+// MARK: Drives coming and going
+
+extension AppModel {
+    public enum VolumeEvent: Sendable {
+        case willUnmount(URL), didUnmount(URL), didMount(URL)
+    }
+
+    /// Reads the mounted volumes off the main actor and keeps `mountedPaths` current.
+    @discardableResult
+    func scanVolumes() async -> [VolumeIdentity] {
+        let mounted = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
+        let paths = mounted.map(\.mountPath)
+        if paths != mountedPaths { mountedPaths = paths }
+        return mounted
+    }
+
+    /// From NSWorkspace: pause before an eject, hold on unmount, resume (and repair) on mount.
+    public func volumesChanged(_ event: VolumeEvent) async {
+        switch event {
+        case .willUnmount(let url):
+            let path = url.standardizedFileURL.path
+            let identity = await Task.detached { Volumes.identity(url) }.value
+            await applyVolumePlan(VolumePlanner.onUnmount(mountPath: path, items: volumeItems(), ledger: ledger, ejecting: true))
+            // Finder's eject failed (still mounted after 15 s): carry on.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard let self, await self.scanVolumes().contains(where: { $0.mountPath == path }) else { return }
+                await self.applyVolumePlan(VolumePlanner.onMount(identity, items: self.volumeItems(), ledger: self.ledger))
+            }
+        case .didUnmount(let url):
+            await scanVolumes()
+            await applyVolumePlan(VolumePlanner.onUnmount(
+                mountPath: url.standardizedFileURL.path, items: volumeItems(), ledger: ledger, ejecting: false))
+        case .didMount(let url):
+            let identity = await Task.detached { Volumes.identity(url) }.value
+            await scanVolumes()
+            await applyVolumePlan(VolumePlanner.onMount(identity, items: volumeItems(), ledger: ledger))
+        }
+        refreshSoon()
+    }
+
+    /// The app came back to the front: a mount or unmount may have been missed.
+    public func rescanVolumes() async {
+        let before = Set(mountedPaths)
+        let mounted = await scanVolumes()
+        for volume in mounted where !before.contains(volume.mountPath) && !before.isEmpty {
+            await applyVolumePlan(VolumePlanner.onMount(volume, items: volumeItems(), ledger: ledger))
+        }
+        for path in before.subtracting(mounted.map(\.mountPath)) {
+            await applyVolumePlan(VolumePlanner.onUnmount(mountPath: path, items: volumeItems(), ledger: ledger, ejecting: false))
+        }
+    }
+
+    /// A rebase or a failed item to repair needs the engine stopped: restart, and launch
+    /// repair (which reads the same ledger) does the edits and the resumes.
+    private func applyVolumePlan(_ plan: VolumePlan) async {
+        if plan.needsRestart {
+            guard case .ready(let tools) = toolPhase else { return }
+            await startEngine(tools)
+            return
+        }
+        if plan.ledger != ledger {
+            ledger = plan.ledger
+            saveLedger()
+        }
+        guard let api else { return }
+        for id in plan.pause { try? await api.control(id: id, action: .pause) }
+        for id in plan.stopSeeding { try? await api.control(id: id, action: .stopSeed) }
+        for id in plan.resume { try? await api.control(id: id, action: .resume) }
+        for id in plan.startSeeding { try? await api.control(id: id, action: .startSeed) }
+    }
+
+    func volumeItems() -> [VolumeItem] {
+        transfers.compactMap { row in
+            guard let dir = ledger[row.id]?.engineDir ?? row.dir else { return nil }
+            let state: VolumeItem.State = switch row.state {
+            case .downloading, .queued: .active
+            case .paused, .unknown: .paused
+            case .failed: .failed
+            case .seeding: .seeding
+            case .finished, .missing: .finished
+            }
+            return VolumeItem(id: row.id, dir: dir, state: state)
+        }
+    }
+
+    /// A drive other than the home disk with something on it that the app can pause.
+    public struct Drive: Hashable, Sendable {
+        public var name: String
+        public var mountPath: String
+    }
+
+    /// The drive a transfer writes to, when it isn't the home disk or staging.
+    public func drive(of row: TransferRow) -> Drive? {
+        guard let placement = row.placement, !placement.staged, placement.kind != .internal else { return nil }
+        let mount = ledger[row.id]?.volume.mountPath ?? DestinationText.driveName(ofPath: placement.requestedDir).map { "/Volumes/\($0)" }
+        return mount.map { Drive(name: placement.driveName, mountPath: $0) }
+    }
+
+    /// Drives with downloads or sharing under way, for "Pause Downloads on Drive ▸".
+    public var activeDrives: [Drive] {
+        var seen: [Drive] = []
+        for row in transfers where [.downloading, .queued, .seeding].contains(row.state) {
+            if let drive = drive(of: row), !seen.contains(drive) { seen.append(drive) }
+        }
+        return seen
+    }
+
+    /// The one drive the selection's active items are on, for "Pause Downloads on “X”".
+    public func activeDrive(_ ids: Set<String>) -> Drive? {
+        let drives = Set(transfers(ids).filter { [.downloading, .queued, .seeding].contains($0.state) }.compactMap(drive(of:)))
+        return drives.count == 1 ? drives.first : nil
+    }
+
+    /// The reliable way to eject: pause everything on the drive with a hold, then say so.
+    public func pauseDownloads(on drive: Drive) {
+        let plan = VolumePlanner.onUnmount(mountPath: drive.mountPath, items: volumeItems(), ledger: ledger, ejecting: true)
+        let count = plan.pause.count + plan.stopSeeding.count
+        Task {
+            await applyVolumePlan(plan)
+            notice = "Paused \(count == 1 ? "1 download" : "\(count) downloads") on \(DestinationText.quoted(drive.name)). You can eject it now."
+            refreshSoon()
+        }
+    }
+
+    /// Drives that went away with downloads paused on them, for the banners.
+    public var disconnectedDrives: [(name: String, paused: Int)] {
+        var counts: [(name: String, paused: Int)] = []
+        for row in transfers where row.placement?.hold == .disconnected && row.placement?.connected == false
+            && (row.state == .paused || row.state == .failed) {
+            let name = row.placement!.driveName
+            if let i = counts.firstIndex(where: { $0.name == name }) { counts[i].paused += 1 } else { counts.append((name, 1)) }
+        }
+        return counts
     }
 }

@@ -32,9 +32,14 @@ public enum PlacementDecorator {
             var row = row
             row.placement = placement(row, ledger[row.id], mounted: mounted)
             if let error = row.error { row.error = EngineErrorText.plain(error, kind: row.placement?.kind ?? .internal) }
-            if let placement = row.placement, placement.finalPath != nil, row.state == .missing || row.state == .finished {
-                // The staging copy is gone on purpose; what counts is the moved one.
-                row.state = missingFinal.contains(row.id) ? .missing : .finished
+            if let placement = row.placement, row.state == .missing || row.state == .finished {
+                if placement.finalPath != nil {
+                    // The staging copy is gone on purpose; what counts is the moved one.
+                    row.state = missingFinal.contains(row.id) ? .missing : .finished
+                } else if !placement.connected {
+                    // Not gone, just on a drive that isn't plugged in.
+                    row.state = .finished
+                }
             }
             return row
         }

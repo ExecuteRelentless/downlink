@@ -45,6 +45,8 @@ public enum TransferActions {
             switch action {
             // Items for an online drive are never shared from here.
             case .share where placement.staged: return []
+            // On a drive that isn't connected there is nothing to share or delete.
+            case .share where !placement.connected, .delete where !placement.connected && row.state == .finished: return []
             case .retry where row.state == .finished:
                 if case .failed? = placement.relocation { return [.retryMove(id: row.id)] }
             // The engine's copy is gone: forget it there and trash the moved one.
