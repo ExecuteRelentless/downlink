@@ -107,7 +107,10 @@ public struct UpdateInstaller: Sendable {
         guard let landed = EngineStore.packageVersion(staging) else { return .failed(tail: "npm finished without installing torlnk.") }
         guard landed == version else { return .failed(tail: "npm installed torlnk \(landed) instead of \(version).") }
 
-        if let reason = await selfTest(node, staging, version) {
+        let reason = await selfTest(node, staging, version)
+        // A Cancel during the check makes it fail; that says nothing about the version.
+        if Task.isCancelled { return .failed(tail: "The update was cancelled.") }
+        if let reason {
             try? store.reject(version, reason: reason)
             return .rejected(reason: reason)
         }

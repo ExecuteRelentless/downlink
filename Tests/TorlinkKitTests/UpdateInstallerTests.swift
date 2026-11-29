@@ -129,6 +129,21 @@ import TorlinkKit
         #expect(store.installed().isEmpty && leftovers.isEmpty)
     }
 
+    /// Review finding: Cancel during the check must not record the version as bad.
+    @Test func cancellingDuringTheSelfTestRejectsNothing() async throws {
+        let installer = installer { _, _, _ in
+            try? await Task.sleep(for: .seconds(30))
+            return "--version did not answer"
+        }
+        let task = Task { await installer.install(SemVer(1, 12, 0), nodeRange: nil) }
+        #expect(await waitUntil(timeout: .seconds(10)) { !self.leftovers.isEmpty && FileManager.default.fileExists(atPath: self.log.path) })
+        try await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        #expect(await task.value == .failed(tail: "The update was cancelled."))
+        #expect(store.rejected().isEmpty)
+        #expect(store.installed().isEmpty && leftovers.isEmpty)
+    }
+
     @Test func aReleaseThatNeedsANewerNodeNeverRunsNpm() async throws {
         #expect(await installer().install(SemVer(2, 0, 0), nodeRange: ">=26") == .needsNewerApp)
         #expect(!FileManager.default.fileExists(atPath: log.path))

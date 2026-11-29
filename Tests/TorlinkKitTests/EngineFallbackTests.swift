@@ -72,7 +72,7 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
     func update(_ version: String) throws { try engineFolder("state/engine-updates/\(version)", version) }
 
     /// An AppModel whose engines behave per version, with the version probe reading the folder.
-    func model(_ behaviours: [String: FakeBehaviour]) -> (AppModel, Starts) {
+    func model(_ behaviours: [String: FakeBehaviour], probeFails: Set<String> = []) -> (AppModel, Starts) {
         let model = AppModel(environment: env, defaults: defaults)
         model.registryFetch = { throw URLError(.cancelled) }
         let starts = Starts()
@@ -80,7 +80,8 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
             probe: { node, cli, _, _ in
                 // <engine>/node_modules/torlnk/dist/cli.cjs
                 let engine = cli.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                guard let version = EngineStore.candidate(at: engine, origin: .bundled)?.version else { return nil }
+                guard let version = EngineStore.candidate(at: engine, origin: .bundled)?.version,
+                      !probeFails.contains(version.description) else { return nil }
                 return Tools(node: node, cli: cli, torlnkVersion: version, nodeVersion: SemVer(24, 22, 3))
             },
             make: { config in
@@ -163,6 +164,68 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
         #expect(third.enginePhase == .running)
         #expect(try String(contentsOf: queueFile, encoding: .utf8) == "old")
         await finish(third)
+    }
+}
+
+extension EngineFallbackTests {
+    // Review findings.
+
+    @Test(.timeLimit(.minutes(1)))
+    func overlappingLaunchesNeverRejectAHealthyUpdate() async throws {
+        try update("1.12.0")
+        let (model, _) = model([:])
+        async let first: Void = model.locateTools()
+        async let second: Void = model.locateTools()
+        _ = await (first, second)
+        #expect(model.enginePhase == .running)
+        #expect(model.activeEngine?.version == SemVer(1, 12, 0))
+        #expect(store.rejected().isEmpty)
+        #expect(store.installed().count == 1)
+        await finish(model)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func unfinishedInstallsAreSweptOnlyAtLaunchNeverUnderARunningUpdate() async throws {
+        try dir.file("state/engine-updates/.staging-old/x", "x")
+        let (model, _) = model([:])
+        await model.locateTools()
+        #expect(!FileManager.default.fileExists(atPath: dir.path("state/engine-updates/.staging-old").path))
+        try dir.file("state/engine-updates/.staging-live/x", "x")
+        await model.restartEngine()
+        #expect(FileManager.default.fileExists(atPath: dir.path("state/engine-updates/.staging-live").path))
+        await finish(model)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theBackupIsRestoredOnlyWhenANewerEngineRanOnTheState() async throws {
+        // The bundled engine ran last; an old backup is lying around.
+        let (first, _) = model([:])
+        await first.locateTools()
+        await first.shutdown()
+        try dir.file("state/engine-backups/1.11.1/queue.json", "old")
+        try dir.file("state/engine/data/queue.json", "new")
+        // 1.12.0 cannot even print its version, so nothing newer ever wrote the state.
+        try update("1.12.0")
+        let (second, _) = model(["1.11.1": .healthyOnOldState(queueFile)], probeFails: ["1.12.0"])
+        await second.locateTools()
+        #expect(try String(contentsOf: queueFile, encoding: .utf8) == "new", "months-old state must not replace today's")
+        await finish(second)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUpdateThatRanBeforeIsNotRejectedForOneEarlyExit() async throws {
+        try update("1.12.0")
+        let (first, _) = model([:])
+        await first.locateTools()
+        #expect(first.activeEngine?.version == SemVer(1, 12, 0))
+        await first.shutdown()
+
+        let (second, starts) = model(["1.12.0": .exitsAfterStart])
+        await second.locateTools()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!starts.all.contains("1.11.1"), "not its first start: the usual restart, no fallback")
+        #expect(store.rejected().isEmpty)
+        await finish(second)
     }
 }
 

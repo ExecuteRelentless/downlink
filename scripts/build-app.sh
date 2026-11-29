@@ -19,9 +19,8 @@ case "$config" in
   *) echo "usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
 
-pattern="$(printf '%s' "$name" | sed -e 's/[()]/\\&/g')\.app/Contents/MacOS/Torlink"
-if pgrep -f "$pattern" >/dev/null; then
-  echo "build-app: $name is running; quit it first" >&2
+if pgrep -f 'Torlink \(Debug\)\.app/Contents/MacOS/Torlink' >/dev/null || pgrep -f 'Torlink\.app/Contents/MacOS/Torlink' >/dev/null; then
+  echo "build-app: Torlink is running; quit it first" >&2
   exit 1
 fi
 
@@ -62,5 +61,7 @@ codesign --verify --deep --strict "$app"
 mkdir -p "$root/build.nosync"
 rm -rf "$out"
 cp -cR "$app" "$out"
-codesign --verify --deep --strict "$out"
+# Not --strict here: the file provider tags this folder within moments, and strict calls the
+# tag detritus. The strict check above is on the copy that goes into the DMG.
+codesign --verify --deep "$out"
 echo "$out"

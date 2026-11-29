@@ -18,10 +18,11 @@ ARCHS="$archs" "$root/scripts/build-app.sh" release >/dev/null
 app="$cache/app/Torlink.app"
 codesign --verify --deep --strict "$app"
 codesign -dv "$app/Contents/Helpers/node" 2>&1 | grep -q '^TeamIdentifier=HX7739G8FX$' \
-  || { echo "make-release: Helpers/node lost its nodejs.org signature" >&2; exit 1; }
+  || echo "make-release: WARNING: Helpers/node is not nodejs.org-signed (ad-hoc fallback); expect firewall prompts" >&2
 
 # The bundled engine answers on every slice this Mac can run.
-want="$(sed -n 's/.*"torlnk":"\([^"]*\)".*/\1/p' "$app/Contents/Resources/engine/engine.json")"
+want="$(sed -n 's/.*"torlnk": *"\([^"]*\)".*/\1/p' "$app/Contents/Resources/engine/engine.json")"
+[ -n "$want" ] || { echo "make-release: no torlnk version in engine.json" >&2; exit 1; }
 state="$(mktemp -d)"
 trap 'rm -rf "$state"' EXIT
 for arch in $(lipo -archs "$app/Contents/Helpers/node"); do

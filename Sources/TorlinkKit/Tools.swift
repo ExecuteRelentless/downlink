@@ -66,7 +66,8 @@ public enum EngineProbe {
 
     private static func version(_ executable: URL, _ arguments: [String], environment: [String: String]) async -> SemVer? {
         guard FileManager.default.isExecutableFile(atPath: executable.path),
-              let result = try? await ProcessRunner.run(executable, arguments, environment: environment, timeout: .seconds(15)),
+              // Generous: the first run of a downloaded app waits for macOS to scan node.
+              let result = try? await ProcessRunner.run(executable, arguments, environment: environment, timeout: .seconds(60)),
               result.exitCode == 0 else { return nil }
         return SemVer(parsing: result.stdoutText)
     }

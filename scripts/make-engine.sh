@@ -11,7 +11,9 @@ set -eu
 
 archs="${ARCHS:-arm64 x86_64}"
 key="$( { cat "$mac/engine/versions.env" "$mac/engine/package.json" "$mac/engine/package-lock.json" \
-          "$mac/scripts/make-engine.sh" "$mac/scripts/engine-lib.sh" "$mac"/Sources/BundleKit/*.swift; echo "$archs"; } \
+          "$mac/scripts/make-engine.sh" "$mac/scripts/engine-lib.sh" "$mac"/Sources/BundleKit/*.swift \
+          "$mac/Sources/bundletool/main.swift" "$mac/Sources/TorlinkKit/EngineManifest.swift" \
+          "$mac/Sources/TorlinkKit/EngineResolver.swift"; echo "$archs"; } \
         | /usr/bin/shasum -a 256 | cut -c1-16)"
 out="$cache/engine/$key"
 mkdir -p "$cache/engine"
@@ -22,19 +24,25 @@ if [ -f "$out/.complete" ]; then
 fi
 
 host_dir="$(fetch_node "$(uname -m)")"
-slices=""
-for arch in $archs; do
-  dir="$(fetch_node "$arch")"
-  slices="$slices $dir/bin/node"
-done
 
 stage="$cache/engine/.stage-$key"
 rm -rf "$stage"
 mkdir -p "$stage/Helpers" "$stage/Resources/engine" "$stage/Resources/licenses"
 
-# 1. node, untouched apart from lipo: each slice keeps its nodejs.org signature.
-set -- $slices
+# 1. node, untouched apart from lipo: each slice keeps its nodejs.org signature. The
+# positional list keeps cache paths with spaces in one piece.
+set --
+for arch in $archs; do
+  dir="$(fetch_node "$arch")"
+  set -- "$@" "$dir/bin/node"
+done
 if [ $# -eq 1 ]; then cp "$1" "$stage/Helpers/node"; else /usr/bin/lipo -create "$@" -output "$stage/Helpers/node"; fi
+# Fallback (bundle plan B1): a lipo'd node that no longer verifies is signed ad-hoc, at the
+# cost of a firewall prompt after every app update.
+if ! codesign --verify --strict "$stage/Helpers/node" 2>/dev/null; then
+  log "WARNING: lipo'd node fails strict verification; signing it ad-hoc"
+  codesign --force --sign - --timestamp=none "$stage/Helpers/node"
+fi
 cp "$host_dir/LICENSE" "$stage/Resources/licenses/NODE-LICENSE.txt"
 cp -R "$host_dir/lib/node_modules/npm" "$stage/Resources/npm"
 rm -rf "$stage/Resources/npm/docs" "$stage/Resources/npm/man"

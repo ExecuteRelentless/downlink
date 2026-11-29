@@ -102,6 +102,8 @@ public final class AppModel {
     /// After a launch: what was still to try, what failed first, and when the engine started,
     /// so an update that exits within 10 s of its first start can still fall back.
     @ObservationIgnored private var launched: (remaining: [EngineCandidate], failed: [LaunchFailure], at: ContinuousClock.Instant)?
+    /// Unfinished installs are swept once, at launch: later, one may be an install in flight.
+    @ObservationIgnored private var sweptStaging = false
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     @ObservationIgnored private var engineEvents: Task<Void, Never>?
     @ObservationIgnored private(set) var api: TorlinkAPI?
@@ -184,14 +186,16 @@ public final class AppModel {
             restartedAutomatically = false
             await startEngine(tools)
             if enginePhase == .running {
+                let firstStart = settings.lastStartedTorlnk != tools.torlnkVersion
                 settings.lastStartedTorlnk = tools.torlnkVersion
-                launched = (Array(queue.dropFirst()), failed, .now)
+                launched = firstStart ? (Array(queue.dropFirst()), failed, .now) : nil
                 settle(failed, using: tools)
                 Task { await checkForUpdate(force: false) }
                 return
             }
             // An older engine may fail only on state a newer one rewrote: its backup, once.
-            if !failed.isEmpty, !restored.contains(candidate.version), restoreBackup(candidate.version) {
+            if let last = settings.lastStartedTorlnk, last > candidate.version,
+               !restored.contains(candidate.version), restoreBackup(candidate.version) {
                 restored.insert(candidate.version)
                 continue
             }
@@ -218,9 +222,9 @@ public final class AppModel {
 
     private var dataDir: URL { environment.engineStateDir.appendingPathComponent("data", isDirectory: true) }
 
-    /// Before a version's first start, `data/*.json` goes to `engine-backups/<previous>/`.
+    /// Before a newer version's first start, `data/*.json` goes to `engine-backups/<previous>/`.
     private func backUpStateIfNew(_ version: SemVer) {
-        guard let previous = settings.lastStartedTorlnk, previous != version else { return }
+        guard let previous = settings.lastStartedTorlnk, previous < version else { return }
         StateBackup.copyJSON(from: dataDir, to: environment.engineBackups.appendingPathComponent(previous.description))
     }
 
@@ -237,7 +241,10 @@ public final class AppModel {
         let bundled = environment.bundledEngine.flatMap { EngineStore.candidate(at: $0, origin: .bundled) }
         if environment.developerOverride { return bundled.map { [$0] } ?? [] }
         let store = EngineStore(root: environment.engineUpdates)
-        store.sweepStaging()
+        if !sweptStaging {
+            store.sweepStaging()
+            sweptStaging = true
+        }
         let resolution = EngineResolver.resolve(bundled: bundled, updates: store.installed(), rejected: Set(store.rejected().keys))
         resolution.delete.forEach { store.remove($0.version) }
         return resolution.order
@@ -426,7 +433,7 @@ public final class AppModel {
     private func prepareSpawn() async {
         await EngineProcess.sweepOrphan(pidFile: environment.pidFile)
         let mounted = await scanVolumes()
-        let dataDir = environment.engineStateDir.appendingPathComponent("data", isDirectory: true)
+        let dataDir = self.dataDir
         let current = ledger
         let plan = await Task.detached { LaunchRepair.run(dataDir: dataDir, ledger: current, mounted: mounted) }.value
         if plan.ledger != ledger {
