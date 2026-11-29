@@ -1,4 +1,4 @@
-# Torlink for Mac: v1 plan
+# Downlink for Mac: v1 plan
 
 ## Goal
 
@@ -12,7 +12,7 @@ A native SwiftUI window over the installed `torlnk` CLI, for someone who does no
 - **The handoff socket does not help.** Only the TUI calls `claim()` (`src/cli/handoff.ts`); `serve` neither listens on nor probes `handoff.sock`.
 - **Two engines on one state dir would corrupt it.** Both would restore the same queue, write the same files, seed twice, and overwrite each other's JSON (atomic rename, last writer wins).
 - **Decision.** Set `TORLINK_STATE_DIR=~/Library/Application Support/<bundle-id>/engine`. torlnk creates `engine/data/` and `engine/config/` beneath it.
-- **Do not name the folder "Torlink".** The CLI default is `~/Library/Application Support/torlink`, and APFS is case-insensitive, so the two would collide.
+- **Do not name the folder "Downlink".** The CLI default is `~/Library/Application Support/torlink`, and APFS is case-insensitive, so the two would collide.
 - **Debug gets separate state** for free, because its bundle id differs.
 - **Consequence to state in the README.** The app's list and the terminal's list are separate. A running TUI or a user's own `serve` on 9161 is left alone.
 - **Residual risk.** The same torrent added in both, into the same folder, means two writers on the same files. Low probability; listed under Risks.
@@ -34,7 +34,7 @@ A native SwiftUI window over the installed `torlnk` CLI, for someone who does no
 **Wrapper.** I verified this with `sleep` as the child: closing stdin kills the child within a second, and the child's own exit code propagates.
 
 ```
-exec 3<&0; "$@" </dev/null & child=$!; echo $child > "$TORLINK_MAC_PIDFILE"; (cat <&3 >/dev/null; kill -TERM $child 2>/dev/null) & wd=$!; wait $child; code=$?; kill $wd 2>/dev/null; exit $code
+exec 3<&0; "$@" </dev/null & child=$!; echo $child > "$DOWNLINK_PIDFILE"; (cat <&3 >/dev/null; kill -TERM $child 2>/dev/null) & wd=$!; wait $child; code=$?; kill $wd 2>/dev/null; exit $code
 ```
 
 The `echo` to the pidfile is the one addition I did not run. The app holds the write end of the stdin pipe. If the app dies for any reason, including SIGKILL, the pipe closes and the engine gets SIGTERM.
@@ -52,7 +52,7 @@ The `echo` to the pidfile is the one addition I did not run. The app holds the w
 
 **Unexpected exit while running.** Restart once automatically. If it fails again, show an error state with the stderr tail and a Restart button.
 
-**Window close = quit.** Set `applicationShouldTerminateAfterLastWindowClosed` to true. Hidden seeding with no window is the thing to avoid for this user. If downloads are active, confirm with: "Quit Torlink? Downloads pause and pick up next time. Sharing stops while Torlink is closed."
+**Window close = quit.** Set `applicationShouldTerminateAfterLastWindowClosed` to true. Hidden seeding with no window is the thing to avoid for this user. If downloads are active, confirm with: "Quit Downlink? Downloads pause and pick up next time. Sharing stops while Downlink is closed."
 
 ### D3. Finding finished files: read the app-owned state files
 
@@ -113,7 +113,7 @@ The `echo` to the pidfile is the one addition I did not run. The app holds the w
 
 - **SwiftPM only.** One `mac/Package.swift`. `mac/scripts/build-app.sh [debug|release]` assembles the `.app` and ad-hoc signs it. A contributor needs only Xcode's toolchain; no generated project, no XcodeGen. Opening `Package.swift` in Xcode works for editing.
 - **Target: macOS 15.** The APIs used (`@Observable`, `ContentUnavailableView`, `Table`) exist on 14, but only 27 is testable here, and 15 limits the untested range. Swift 6 language mode.
-- **Debug identity.** Name "Torlink (Debug)", bundle id `<id>.debug`.
+- **Debug identity.** Name "Downlink (Debug)", bundle id `<id>.debug`.
 - **No App Sandbox.** The app must exec the user's node.
 - **Info.plist.** `LSMinimumSystemVersion` 15.0, `LSMultipleInstancesProhibited`, and `NSLocalNetworkUsageDescription` ("Finds peers on your local network"; webtorrent uses LSD and UPnP).
 - **Public release.** Developer ID, hardened runtime and notarisation are out of scope.
@@ -130,8 +130,8 @@ The `echo` to the pidfile is the one addition I did not run. The app holds the w
 
 ```
 mac/
-  Package.swift            tools 6.0, .macOS(.v15); TorlinkKit (lib), Torlink (exe), TorlinkKitTests
-  Sources/TorlinkKit/
+  Package.swift            tools 6.0, .macOS(.v15); DownlinkKit (lib), Downlink (exe), DownlinkKitTests
+  Sources/DownlinkKit/
     Models/SearchDocument.swift   SearchDocument, SourceOutcome, SearchResult (added: Double?, source: String)
     Models/Snapshot.swift         Snapshot, DownloadDTO (progress 0...100), SeedDTO, NetworkDTO; unknown status -> .unknown
     Models/StateFiles.swift       QueueFileItem, HistoryFileItem (all optional but id); StateFileReader (reload on mtime change)
@@ -140,7 +140,7 @@ mac/
     ProcessRunner.swift           run to completion, concurrent drain, cancel
     SearchRunner.swift            actor; search(query:category:) async throws -> SearchDocument
     EngineProcess.swift           actor; start(config) -> Endpoint{port, token}; stop(); events (exited, recoveredPaused)
-    TorlinkAPI.swift              health, downloads, add(magnet:seedTime:), add(torrent:seedTime:), control(id:action:), setSeedTime
+    DownlinkAPI.swift              health, downloads, add(magnet:seedTime:), add(torrent:seedTime:), control(id:action:), setSeedTime
     TransferMerger.swift          pure: (Snapshot, queue, history, knownSizes, prevUploaded, dt) -> [DownloadRow], [FinishedRow]
     FinishedItemLocator.swift     resolve(dir:name:) -> .file | .folder(primaryMedia:) | .missing
     PollPolicy.swift              pure: interval(snapshot, windowVisible) -> Duration?
@@ -148,9 +148,9 @@ mac/
     MagnetInput.swift             isMagnetOrHash, infoHash(from:)
     AppModel.swift                @MainActor @Observable; owns everything above; the views' only dependency
     Settings.swift                UserDefaults: downloadDir, keepSharing, torlnkOverride
-  Sources/TorlinkApp/             TorlinkApp.swift, AppDelegate.swift, RootView, SearchView, DownloadsView,
+  Sources/DownlinkApp/             DownlinkApp.swift, AppDelegate.swift, RootView, SearchView, DownloadsView,
                                   FinishedView, SetupView, SettingsView, FooterBar, ProgressBar, AddMagnetSheet
-  Tests/TorlinkKitTests/Fixtures/ search-ok.json, search-all-failed.json, downloads.json, queue.json,
+  Tests/DownlinkKitTests/Fixtures/ search-ok.json, search-all-failed.json, downloads.json, queue.json,
                                   history.json, fake-torlnk.sh
   Support/Info.plist.template, AppIcon.icns
   scripts/build-app.sh, scripts/make-icon.swift
@@ -158,7 +158,7 @@ mac/
 ```
 
 - **`AppModel` lives in the Kit.** `Observation` needs no SwiftUI, so the views stay thin and everything is testable.
-- **Verification overrides.** The environment variables `TORLINK_MAC_STATE_DIR` and `TORLINK_MAC_DOWNLOAD_DIR` let verification runs avoid `~/Downloads`.
+- **Verification overrides.** The environment variables `DOWNLINK_STATE_DIR` and `DOWNLINK_DOWNLOAD_DIR` let verification runs avoid `~/Downloads`.
 
 ## UI spec
 
@@ -227,10 +227,10 @@ Swift Testing, run with `swift test`: headless, no windows.
 | Decoders with real fixtures | shape drift, fractional `added`, null fields, unknown statuses | new upstream fields' meaning |
 | `ToolLocator` on a temp dir tree with fake executables | search order, nvm version sort, version gates | exotic shell setups |
 | `SearchRunner` against `fake-torlnk.sh` (process-boundary fake: big output, slow, exit 1) | pipe deadlock, cancel kills the process, exit 1 with a document | real source behaviour |
-| `EngineProcess` and `TorlinkAPI` against real `torlnk serve`, temp state and download dirs, auto-skipped if not installed, no network (the client is created lazily on first add) | health, 401 without token, 400 bad magnet, 404 control, clean stop, watchdog (close the pipe, pid gone), orphan sweep, port retry | transfer behaviour |
+| `EngineProcess` and `DownlinkAPI` against real `torlnk serve`, temp state and download dirs, auto-skipped if not installed, no network (the client is created lazily on first add) | health, 401 without token, 400 bad magnet, 404 control, clean stop, watchdog (close the pipe, pid gone), orphan sweep, port retry | transfer behaviour |
 | `TransferMerger`, `PollPolicy`, `Format` as pure tests | ETA maths, upload-rate delta, 0..100 scaling, back-off rules | — |
 | `FinishedItemLocator` on temp dirs | single file, folder, `..` in the name, missing | non-macOS sanitising |
-| `AppModel` end to end, gated by `TORLINK_NETWORK_TESTS=1` | add Big Buck Bunny (`a9df29de659e590a8ad3cb084407be38ec2ce4f2`), progress rises, pause/resume, `queue.json` gives size, delete removes files; one live search | completion of a full download (too slow), view layout |
+| `AppModel` end to end, gated by `DOWNLINK_NETWORK_TESTS=1` | add Big Buck Bunny (`a9df29de659e590a8ad3cb084407be38ec2ce4f2`), progress rises, pause/resume, `queue.json` gives size, delete removes files; one live search | completion of a full download (too slow), view layout |
 
 - **No UI tests.**
 - **Tests never touch `~/Downloads`** or the real state dir.
@@ -241,7 +241,7 @@ Swift Testing, run with `swift test`: headless, no windows.
 1. **Skeleton.**
    - Build: package, build script, empty window.
    - Red test: a trivial Kit test.
-   - Verify: `swift test`; `build-app.sh debug`; `plutil -p` shows "Torlink (Debug)" and the `.debug` id; `codesign -dv`. Do not launch.
+   - Verify: `swift test`; `build-app.sh debug`; `plutil -p` shows "Downlink (Debug)" and the `.debug` id; `codesign -dv`. Do not launch.
 2. **Search.**
    - Build: fixtures (capture one real `torlnk search` output), decoders, `ToolLocator`, `SearchRunner`, `SearchView`.
    - Red tests: decode, locator, cancel.
@@ -251,7 +251,7 @@ Swift Testing, run with `swift test`: headless, no windows.
    - Red tests: the lifecycle tests.
    - Verify: after the tests, `pgrep -f "torlnk.*serve"` is empty.
 4. **Download.**
-   - Build: `TorlinkAPI` add, downloads and control; `StateFileReader`; `TransferMerger`; `PollPolicy`; `DownloadsView`; the Download button.
+   - Build: `DownlinkAPI` add, downloads and control; `StateFileReader`; `TransferMerger`; `PollPolicy`; `DownloadsView`; the Download button.
    - Red tests: merger and policy tests, API error tests.
    - Verify: the gated network test; owner downloads one item.
 5. **Finished.**
@@ -296,9 +296,9 @@ Swift Testing, run with `swift test`: headless, no windows.
 
 These override anything above that disagrees.
 
-- **Seams:** approved as listed in "Seams and tests". No UI tests. The network tier (`TORLINK_NETWORK_TESTS=1`) runs only when the owner asks.
+- **Seams:** approved as listed in "Seams and tests". No UI tests. The network tier (`DOWNLINK_NETWORK_TESTS=1`) runs only when the owner asks.
 - **Sharing after finish: OFF by default.** The "Keep sharing after a download finishes" setting defaults to false, so every `/add` carries `"seedTime":"1s"` unless the user turns it on. A finished item can still be shared manually (D5's `seedTime: 0` then `start-seed`).
 - **Closing the window quits** (D2). Downloads pause and resume next launch; nothing uploads while closed. Confirm before quitting if downloads are active.
-- **Default download folder:** `~/Downloads/torlink`.
-- **Bundle id:** `com.executerelentless.torlink` (Debug: `.debug`). App name "Torlink", Debug "Torlink (Debug)".
+- **Default download folder:** `~/Downloads/Downlink`.
+- **Bundle id:** `com.executerelentless.downlink` (Debug: `.debug`). App name "Downlink", Debug "Downlink (Debug)".
 - **The app's list is separate from the terminal `torlnk` list** (D1). Say so in the README.

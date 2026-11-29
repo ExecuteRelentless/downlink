@@ -1,24 +1,21 @@
 #!/bin/bash
-# Daily upstream watch for a fork of torlink, run locally (GitHub Actions stays
-# off on the fork):
-#   1. merges upstream main into the fork on GitHub (gh repo sync),
-#   2. refreshes a private clone of the fork in ~/Library/Caches (launchd jobs
+# Daily check of Downlink against the newest torlink release, run locally:
+#   1. refreshes a private clone of the repo in ~/Library/Caches (launchd jobs
 #      can't read ~/Documents without Full Disk Access, so it never uses your
 #      working copy),
-#   3. installs the newest torlnk release into a temp prefix and runs the Mac
-#      app's tests against it, so an upstream change that breaks the app shows
-#      up before you update.
+#   2. installs the newest torlnk release from npm into a temp prefix and runs
+#      the app's tests against it, so a torlink change that breaks the app
+#      shows up before anyone presses Update.
 # A failure posts a macOS notification; everything is logged to
-# ~/Library/Logs/Torlink/upstream-watch.log.
+# ~/Library/Logs/Downlink/upstream-watch.log.
 #
-# usage: upstream-watch.sh <fork owner/repo> [upstream owner/repo]
+# usage: upstream-watch.sh <owner/repo>
 set -uo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-FORK="${1:?usage: upstream-watch.sh <fork owner/repo> [upstream owner/repo]}"
-UPSTREAM="${2:-baairon/torlink}"
-WORK="$HOME/Library/Caches/Torlink/upstream-watch"
-LOG_DIR="$HOME/Library/Logs/Torlink"
+REPO="${1:?usage: upstream-watch.sh <owner/repo>}"
+WORK="$HOME/Library/Caches/Downlink/upstream-watch"
+LOG_DIR="$HOME/Library/Logs/Downlink"
 LOG="$LOG_DIR/upstream-watch.log"
 mkdir -p "$LOG_DIR" "$WORK"
 exec >>"$LOG" 2>&1
@@ -26,20 +23,17 @@ exec >>"$LOG" 2>&1
 say() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 fail() {
   say "FAILED: $1"
-  osascript -e "display notification \"$1 (see ~/Library/Logs/Torlink)\" with title \"Torlink upstream watch\"" >/dev/null 2>&1 || true
+  osascript -e "display notification \"$1 (see ~/Library/Logs/Downlink)\" with title \"Downlink torlink check\"" >/dev/null 2>&1 || true
   exit 1
 }
 
-say "---- start ($FORK <- $UPSTREAM)"
-gh repo sync "$FORK" --source "$UPSTREAM" --branch main || fail "could not merge $UPSTREAM into $FORK (conflict?)"
-say "synced $FORK with $UPSTREAM"
-
+say "---- start ($REPO)"
 if [ -d "$WORK/repo/.git" ]; then
   git -C "$WORK/repo" fetch --quiet origin main && git -C "$WORK/repo" reset --quiet --hard origin/main || fail "could not refresh the watch clone"
 else
-  gh repo clone "$FORK" "$WORK/repo" -- --quiet || fail "could not clone $FORK"
+  gh repo clone "$REPO" "$WORK/repo" -- --quiet || fail "could not clone $REPO"
 fi
-say "fork at $(git -C "$WORK/repo" log -1 --format='%h %s')"
+say "repo at $(git -C "$WORK/repo" log -1 --format='%h %s')"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -47,9 +41,9 @@ npm install --prefix "$TMP" --ignore-scripts --no-audit --no-fund --silent torln
 LATEST="$("$TMP/node_modules/.bin/torlnk" --version 2>/dev/null | tail -1)"
 say "testing against $LATEST"
 
-cd "$WORK/repo/mac" || fail "mac/ folder missing in $FORK"
-TORLINK_MAC_TEST_TORLNK="$TMP/node_modules/.bin/torlnk" swift test >"$TMP/test.log" 2>&1 || {
+cd "$WORK/repo" || fail "watch clone missing"
+DOWNLINK_TEST_TORLNK="$TMP/node_modules/.bin/torlnk" swift test >"$TMP/test.log" 2>&1 || {
   tail -30 "$TMP/test.log"
-  fail "Mac app tests fail against $LATEST"
+  fail "Downlink tests fail against $LATEST"
 }
 say "tests pass against $LATEST: $(grep -E 'Test run with' "$TMP/test.log" | tail -1)"

@@ -29,7 +29,7 @@ public enum Notices {
         guard disallowed.isEmpty else { throw NoticesError.disallowed(disallowed) }
 
         var warnings: [String] = []
-        var text = "THIRD-PARTY NOTICES\n\nTorlink includes the software listed below. Node.js's own licence is in NODE-LICENSE.txt.\n"
+        var text = "THIRD-PARTY NOTICES\n\nDownlink includes the software listed below. Node.js's own licence is in NODE-LICENSE.txt.\n"
         for package in packages {
             text += "\n" + String(repeating: "=", count: 72) + "\n\(package.name) \(package.version) (\(package.licence))\n"
             let files = licenceFiles(package.dir)

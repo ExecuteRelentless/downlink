@@ -1,5 +1,5 @@
 {
-  "name": "torlink-mac-engine",
+  "name": "downlink-engine",
   "private": true,
   "description": "The torlnk payload bundled in the Mac app. Change it with scripts/bump-engine.sh.",
   "dependencies": {

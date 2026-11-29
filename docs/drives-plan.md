@@ -6,13 +6,13 @@ Let the owner download to any folder Finder shows: the internal disk, USB/SD/ext
 
 Add a per-download "Download to" choice next to the default folder in Settings. Check space and format before and during a download, and handle a drive that goes away and comes back.
 
-No change to torlink's source. All logic lands in `TorlinkKit` as pure functions plus thin glue in `AppModel`; views follow the Transmission-style UI in `ui-transmission-plan.md`. Names below use the current `Torlink*` names; the Downlink rename pass handles the rest. User-facing strings use `AppInfo.name`.
+No change to torlink's source. All logic lands in `DownlinkKit` as pure functions plus thin glue in `AppModel`; views follow the Transmission-style UI in `ui-transmission-plan.md`. Names below use the current `Downlink*` names; the Downlink rename pass handles the rest. User-facing strings use `AppInfo.name`.
 
 ## Constraints for the builder
 
 - Skills: `karpathy-guidelines`; `tdd` (red first, only at the seams named below); `impeccable` for the views; `code-review` at the end.
 - Never launch the app. Use `swift build` and `swift test` only.
-- Run `scripts/build-app.sh` only at the end, and only if `pgrep -f 'Torlink \(Debug\)\.app/Contents/MacOS/Torlink'` prints nothing.
+- Run `scripts/build-app.sh` only at the end, and only if `pgrep -f 'Downlink \(Debug\)\.app/Contents/MacOS/Downlink'` prints nothing.
 - No lldb. No UI tests. No network tests.
 - Modify nothing outside `mac/`.
 - Do not create disk images or mount anything. Tests never touch `~/Downloads`, `/Volumes`, `~/Library/CloudStorage` or iCloud; they use temp dirs with an injected home.
@@ -186,11 +186,11 @@ Copy uses the drive's Finder name in curly quotes.
 
 ### Settings
 
-- The downloads folder row shows the icon, then `Movies on “Elements” · 412 GB free`, or `Downloads/torlink · 212 GB free` for internal, then Choose….
+- The downloads folder row shows the icon, then `Movies on “Elements” · 412 GB free`, or `Downloads/Downlink · 212 GB free` for internal, then Choose….
 - Caption by kind:
   - Default: "New downloads go here unless you pick another place. Items already in your list stay where they are."
   - Online: "Downloads are kept on this Mac until they finish, then moved to Google Drive. They aren't shared afterwards."
-  - Not connected: "“Elements” isn't connected. New downloads go to Downloads/torlink until it's back."
+  - Not connected: "“Elements” isn't connected. New downloads go to Downloads/Downlink until it's back."
 - "Clear Recent Folders" button.
 
 ### DestinationPicker
@@ -255,11 +255,11 @@ Resuming a row held for space or file size re-runs the check. If it still fails,
   - Row context menu and Transfers menu: "Pause Downloads on “Elements”", shown when the selection is active on a non-internal volume.
   - Status-bar action menu: "Pause Downloads on Drive ▸".
   - Afterwards the notice reads "Paused 2 downloads on “Elements”. You can eject it now."
-- **Fallback notice** at launch or add: "“Elements” isn't connected, so this download went to Downloads/torlink." Shown only when the default was used implicitly. An explicit choice of a disconnected recent is disabled instead.
+- **Fallback notice** at launch or add: "“Elements” isn't connected, so this download went to Downloads/Downlink." Shown only when the default was used implicitly. An explicit choice of a disconnected recent is disabled instead.
 
-## TorlinkKit changes and seams
+## DownlinkKit changes and seams
 
-New files go in `Sources/TorlinkKit/Drives/`.
+New files go in `Sources/DownlinkKit/Drives/`.
 
 | Seam | What | Catches | Misses |
 |---|---|---|---|
@@ -275,7 +275,7 @@ New files go in `Sources/TorlinkKit/Drives/`.
 | `DestinationLedger` | Codable store with atomic save | Round-trip; tolerant decode of unknown or missing fields; corrupt file gives an empty ledger without a crash | none |
 | `PlacementDecorator.apply(rows, ledger, mounted) -> [TransferRow]`, plus `TransferText` cases and `EngineErrorText.plain(_:)` | Adds `placement` (drive name, kind, connected, hold, relocation, final path) to `TransferRow`, and every string in the table above | Each override; moved rows locating by final path; a disconnected finished row not marked missing; error-code mapping | Layout |
 | `FinishedItemLocator` (extended) | Falls back to the basename with reserved characters stripped; `resolve(url:)` for moved items | The existing-bug case; dataless files still "exist" (plain `fileExists`) | none |
-| `TorlinkAPI.add` (extended) | Returns `AddResult {outcome, infoHash?}` (serve already sends `infoHash` for `.torrent` adds) | Decode with and without the field | none |
+| `DownlinkAPI.add` (extended) | Returns `AddResult {outcome, infoHash?}` (serve already sends `infoHash` for `.torrent` adds) | Decode with and without the field | none |
 | Engine test (real `torlnk serve`, temp dirs, no network) | Start with `--to A`, stop, pre-write a `queue.json` item with `dir` under a nonexistent path and status `downloading`, run launch repair, start with `--to B` | The repaired item comes back `paused` from `/downloads`; restart with a new `--to` is healthy; stop-to-healthy time is logged | Transfer behaviour |
 
 **`AppModel` glue (not a seam).**

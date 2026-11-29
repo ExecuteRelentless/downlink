@@ -5,17 +5,17 @@
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/engine/versions.env"
-cache="${TORLINK_BUILD_CACHE:-$HOME/Library/Caches/Torlink/build}"
+cache="${DOWNLINK_BUILD_CACHE:-$HOME/Library/Caches/Downlink/build}"
 
-if pgrep -f 'Torlink \(Debug\)\.app/Contents/MacOS/Torlink' >/dev/null || pgrep -f 'Torlink\.app/Contents/MacOS/Torlink' >/dev/null; then
-  echo "make-release: Torlink is running; quit it first" >&2
+if pgrep -f 'Downlink \(Debug\)\.app/Contents/MacOS/Downlink' >/dev/null || pgrep -f 'Downlink\.app/Contents/MacOS/Downlink' >/dev/null; then
+  echo "make-release: Downlink is running; quit it first" >&2
   exit 1
 fi
 
 archs="${ARCHS:-arm64 x86_64}"
 ARCHS="$archs" "$root/scripts/build-app.sh" release >/dev/null
 # The copy signed off iCloud; build.nosync's copy carries the file provider's folder tags.
-app="$cache/app/Torlink.app"
+app="$cache/app/Downlink.app"
 codesign --verify --deep --strict "$app"
 codesign -dv "$app/Contents/Helpers/node" 2>&1 | grep -q '^TeamIdentifier=HX7739G8FX$' \
   || echo "make-release: WARNING: Helpers/node is not nodejs.org-signed (ad-hoc fallback); expect firewall prompts" >&2
@@ -38,7 +38,7 @@ done
 
 suffix=""
 [ "$archs" = "arm64" ] && suffix="-arm64"
-name="Torlink-$APP_VERSION$suffix"
+name="Downlink-$APP_VERSION$suffix"
 stage="$cache/dmg/$name"
 rm -rf "$stage" && mkdir -p "$stage"
 cp -cR "$app" "$stage/"
@@ -46,7 +46,7 @@ ln -s /Applications "$stage/Applications"
 cp "$root/Support/How to open.txt" "$stage/"
 dmg="$cache/dmg/$name.dmg"
 rm -f "$dmg"
-hdiutil create -quiet -volname "Torlink $APP_VERSION" -srcfolder "$stage" -fs HFS+ -format ULMO "$dmg"
+hdiutil create -quiet -volname "Downlink $APP_VERSION" -srcfolder "$stage" -fs HFS+ -format ULMO "$dmg"
 hdiutil verify -quiet "$dmg"
 
 mkdir -p "$root/build.nosync"

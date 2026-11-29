@@ -1,15 +1,15 @@
-# Torlink for Mac: Transmission-style interface plan
+# Downlink for Mac: Transmission-style interface plan
 
 ## Goal
 
-Replace the sidebar window (Search / Downloads / Finished) with one Transmission-style main window: unified toolbar, filter bar, a single transfer list holding active and finished items, and a bottom status bar. Search moves to its own window, and an inspector panel is added. Engine, polling, search runner and every existing TorlinkKit seam stay as they are. New logic lands in TorlinkKit as pure functions; everything else is view-layer.
+Replace the sidebar window (Search / Downloads / Finished) with one Transmission-style main window: unified toolbar, filter bar, a single transfer list holding active and finished items, and a bottom status bar. Search moves to its own window, and an inspector panel is added. Engine, polling, search runner and every existing DownlinkKit seam stay as they are. New logic lands in DownlinkKit as pure functions; everything else is view-layer.
 
 **Licence rule.** Transmission is GPL; this fork is MIT. Reproduce layout, behaviour and visual language natively in SwiftUI/AppKit. Do not copy Transmission code, `.strings` or xib text verbatim, icons, or image assets. Use SF Symbols and system colours, and write every label and status string fresh from this document. (Several `macosx/` files carry an MIT header; the rule holds regardless.)
 
 ## Constraints for the builder
 
 - Skills: `karpathy-guidelines`; `tdd` (red first, only at the seams named below); `impeccable` for the views; `code-review` at the end.
-- Never launch the app; the owner has the Debug build open. Use `swift build` and `swift test` while working. Run `scripts/build-app.sh` only at the end, and only if `pgrep -f "Torlink (Debug).app"` prints nothing.
+- Never launch the app; the owner has the Debug build open. Use `swift build` and `swift test` while working. Run `scripts/build-app.sh` only at the end, and only if `pgrep -f "Downlink (Debug).app"` prints nothing.
 - No UI tests, no network tests, no lldb.
 - Modify nothing outside `mac/`.
 
@@ -35,13 +35,13 @@ Read from `transmission/transmission`, folder `macosx/`. I did not view screensh
 - Transmission keeps auxiliary tools in separate windows, so this is the idiom its users expect.
 - A sheet would block the list, and the results table needs about 760 pt while the main window should shrink to Transmission's narrow shape.
 - The existing `SearchView` moves in unchanged. Download adds to the main list and the window stays open.
-- ⌘F goes to Find Torrents (Torlink's primary action) instead of Transmission's filter-bar toggle. ⌥⌘F still focuses the filter field, which filters the transfer list by name only.
+- ⌘F goes to Find Torrents (Downlink's primary action) instead of Transmission's filter-bar toggle. ⌥⌘F still focuses the filter field, which filters the transfer list by name only.
 
 **D2. Closing the main window still quits.** With extra windows, `applicationShouldTerminateAfterLastWindowClosed` no longer suffices. A `WindowAccessor` (`NSViewRepresentable`) hands the main `NSWindow` to `AppDelegate`, which calls `NSApp.terminate(nil)` on its `willCloseNotification`. The existing quit confirmation and `reopenWindow` path are kept.
 
 **D3. One unified list.** A `TransferRow` per item, in "queue order": downloads in engine order, then finished items in `history.json` order. A finishing download keeps its id and position data and simply changes state, so the 1.4 s `completing` linger in `AppModel.refresh` and the checkmark crossfade are deleted.
 
-**D4. One bottom bar.** Transmission's rates strip and bottom button row are merged into a single bottom status bar, as the brief asks. Torlink has no ratio statistics to fill a second strip.
+**D4. One bottom bar.** Transmission's rates strip and bottom button row are merged into a single bottom status bar, as the brief asks. Downlink has no ratio statistics to fill a second strip.
 
 **D5. Vocabulary stays "Sharing".** Menus, status lines and Settings already use it, so the filter button reads "Sharing" too. If the owner prefers "Seeding", it is a one-constant change in `TransferFilter.title`.
 
@@ -209,7 +209,7 @@ On empty space: Open Torrent File…, Open Magnet Link…, Find Torrents…, Sho
   - Show in Finder ⌘R.
   - Pause All ⌥⌘., Resume All ⌥⌘/, Stop All Sharing.
 - **Window:** Next / Previous Filter.
-- **Torlink:** Settings… ⌘, (existing scene).
+- **Downlink:** Settings… ⌘, (existing scene).
 
 ### Inspector
 
@@ -255,7 +255,7 @@ On empty space: Open Torrent File…, Open Magnet Link…, Find Torrents…, Sho
 
 `NSApp.dockTile.contentView` is a small `NSView` drawing the app icon and up to two capsules (down in `systemBlue`, up in `systemGreen`; white text such as "↓ 3.1 M"). It is updated from `AppDelegate` when `model.totals` changes, and calls `dockTile.display()` only when either string changes. It clears when both rates are zero or the engine stops.
 
-## TorlinkKit changes and seams
+## DownlinkKit changes and seams
 
 Existing seams and their tests stay green and untouched, except additive cases. `DownloadRow.detail` becomes unused by views but is left alone in this change (flag it in code review).
 
@@ -280,10 +280,10 @@ Existing seams and their tests stay green and untouched, except additive cases. 
 
 **`Settings`:** add `dockBadge`.
 
-**View files (`Sources/TorlinkApp`):**
+**View files (`Sources/DownlinkApp`):**
 
 - New: `MainWindowState.swift` (`@Observable`: selection, filter, filter text, sheets, Quick Look URL, inspector tab), `MainView.swift`, `TransferToolbar.swift`, `FilterBar.swift`, `TransferListView.swift`, `TransferRowView.swift`, `StatusBar.swift`, `TransferCommands.swift`, `InspectorView.swift`, `Banners.swift`, `DockBadgeView.swift`, `WindowAccessor.swift`.
-- Changed: `TorlinkApp.swift` (scenes and commands), `AppDelegate.swift`, `RootView.swift` (phase switch only), `SearchView.swift` (drop the navigation title; minimum frame 760×460), `SettingsView.swift`, `ProgressBar.swift` (bar restyle; drop `RowActionsMenu`).
+- Changed: `DownlinkApp.swift` (scenes and commands), `AppDelegate.swift`, `RootView.swift` (phase switch only), `SearchView.swift` (drop the navigation title; minimum frame 760×460), `SettingsView.swift`, `ProgressBar.swift` (bar restyle; drop `RowActionsMenu`).
 - Deleted: `DownloadsView.swift`, `FinishedView.swift`, `FooterBar.swift`.
 
 ## Vertical slices

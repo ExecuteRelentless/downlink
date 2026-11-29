@@ -3,7 +3,7 @@
 import AppKit
 
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Support/AppIcon.icns")
-let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("Torlink-\(UUID().uuidString).iconset")
+let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("Downlink-\(UUID().uuidString).iconset")
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 
 func draw(_ size: Int) -> Data {

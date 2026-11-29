@@ -1,16 +1,22 @@
-# Torlink for Mac
+# Downlink
 
-A native SwiftUI front end for the `torlnk` CLI, shipped as one self-contained download: the app carries its own Node.js and torlnk, so it needs no Node, npm or Terminal. The design and its decisions are in [docs/plan.md](docs/plan.md); the window follows [docs/ui-transmission-plan.md](docs/ui-transmission-plan.md), and the bundle [docs/bundle-plan.md](docs/bundle-plan.md).
+A free Mac app for finding and downloading torrents, laid out like Transmission. Search movies, TV, anime and games from several sources at once, watch your downloads in one list, and save them to any drive Finder shows: your Mac, a USB drive, a NAS share, or an online drive like iCloud Drive or Google Drive.
+
+It's one download. The app carries everything it needs inside it, so there's no Node, npm or Terminal to set up. Sharing finished downloads with other people stays off unless you turn it on.
+
+**Built on [torlink](https://github.com/baairon/torlink) by [bairon](https://bairon.dev)** ([@baaironn](https://x.com/baaironn) on X). torlink does the searching and downloading; Downlink is the Mac window on top of it. Thank you, bairon. torlink is MIT-licensed, and its licence (with every other bundled package's) ships inside the app.
+
+People you download from can see your IP address. Please only download what you have the right to.
 
 ## Install
 
-Download `Torlink-<version>.dmg` from the Releases page, open it and drag Torlink onto Applications. The app is free and not signed by Apple, so macOS asks you to confirm it once (macOS 15 wording):
+Download `Downlink-<version>.dmg` from the Releases page, open it and drag Downlink onto Applications. The app is free and not signed by Apple, so macOS asks you to confirm it once (macOS 15 wording):
 
-1. Open Torlink from Applications. macOS says "“Torlink” Not Opened". Click Done.
-2. Open System Settings > Privacy & Security. Under Security it says "“Torlink” was blocked to protect your Mac". Click Open Anyway (it is offered for about an hour).
-3. In "Open “Torlink”?", click Open Anyway, then enter your password or use Touch ID.
+1. Open Downlink from Applications. macOS says "“Downlink” Not Opened". Click Done.
+2. Open System Settings > Privacy & Security. Under Security it says "“Downlink” was blocked to protect your Mac". Click Open Anyway (it is offered for about an hour).
+3. In "Open “Downlink”?", click Open Anyway, then enter your password or use Touch ID.
 
-Or, in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Torlink.app`. "Is damaged and can't be opened" means the download was cut short: download it again. Each new copy of the app repeats these steps and macOS asks again for Downloads and local-network access; engine updates inside the app don't. Opened straight from the disk image (or from a copy macOS moved to a temporary place), the app first asks to be moved to Applications; Continue Anyway also works.
+Or, in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Downlink.app`. "Is damaged and can't be opened" means the download was cut short: download it again. Each new copy of the app repeats these steps and macOS asks again for Downloads and local-network access; engine updates inside the app don't. Opened straight from the disk image (or from a copy macOS moved to a temporary place), the app first asks to be moved to Applications; Continue Anyway also works.
 
 ## What's inside
 
@@ -43,18 +49,18 @@ Needs Xcode's Swift toolchain (Swift 6). The build scripts download Node from no
 ```sh
 swift test                      # see Testing below
 scripts/make-engine.sh          # stage node, npm and the torlnk payload in the build cache
-scripts/build-app.sh debug      # build.nosync/Torlink (Debug).app, this Mac's arch, id com.executerelentless.torlink.debug
-scripts/build-app.sh release    # build.nosync/Torlink.app, universal, id com.executerelentless.torlink
-scripts/make-release.sh         # build.nosync/Torlink-<version>.dmg and .sha256; prints the gh release command
+scripts/build-app.sh debug      # build.nosync/Downlink (Debug).app, this Mac's arch, id com.executerelentless.downlink.debug
+scripts/build-app.sh release    # build.nosync/Downlink.app, universal, id com.executerelentless.downlink
+scripts/make-release.sh         # build.nosync/Downlink-<version>.dmg and .sha256; prints the gh release command
 ARCHS=arm64 scripts/make-release.sh   # thin Apple silicon DMG
 scripts/bump-engine.sh 1.12.0 [24.23.0]  # pin a new torlnk (and node), regenerate the lockfile
 swift scripts/make-icon.swift   # redraws Support/AppIcon.icns
 ```
 
-- **Cache.** Downloads, the staged engine and the signing copy live in `~/Library/Caches/Torlink/build` (or `$TORLINK_BUILD_CACHE`); the newest staged engine is `engine/current`. Output goes to `build.nosync/` so iCloud doesn't sync it.
+- **Cache.** Downloads, the staged engine and the signing copy live in `~/Library/Caches/Downlink/build` (or `$DOWNLINK_BUILD_CACHE`); the newest staged engine is `engine/current`. Output goes to `build.nosync/` so iCloud doesn't sync it.
 - **Payload.** `make-engine.sh` runs `npm ci --ignore-scripts` with no user or global npm config, then `bundletool prune` (by pattern: `node-datachannel`, torlnk's `preview`, `.bin`, non-darwin prebuilds, `*.bare`, `*.map`, type declarations), `bundletool notices` (fails on a licence outside the allowlist) and `bundletool manifest` (`engine.json`, and fails below the app's minimum torlnk).
 - **Signing.** The native addons and the app are ad-hoc signed; node is left untouched. The bundle is signed in the cache, because iCloud's file provider tags folders under `~/Documents`, then copied to `build.nosync`. The cache copy (the one in the DMG) verifies with `codesign --verify --deep --strict`; the `build.nosync` copy only without `--strict`, because the file provider keeps tagging its folder. `spctl` rejects it, which is expected without notarisation.
-- `swift run` has no bundle: set `TORLINK_MAC_NODE` and `TORLINK_MAC_ENGINE` (an engine folder, such as `~/Library/Caches/Torlink/build/engine/current/Resources/engine`) to run one; updates are then off.
+- `swift run` has no bundle: set `DOWNLINK_NODE` and `DOWNLINK_ENGINE` (an engine folder, such as `~/Library/Caches/Downlink/build/engine/current/Resources/engine`) to run one; updates are then off.
 
 Both bundles are ad-hoc signed, so macOS asks again for Downloads-folder and local-network access after each rebuild. The Debug build keeps its state apart from the release build because the bundle id differs.
 
@@ -71,21 +77,28 @@ A version that fails its check is recorded and not offered again. One whose `eng
 ## Where things live
 
 - Engine state: `~/Library/Application Support/<bundle id>/engine` (passed to torlnk as `TORLINK_STATE_DIR`), plus `engine.pid` beside it. Never torlink's own `~/Library/Application Support/torlink`.
-- Downloads: `~/Downloads/torlink` unless changed in Settings.
+- Downloads: `~/Downloads/Downlink` unless changed in Settings.
 - Drives: `destinations.json` (where each item was asked to go, and why the app paused it) and `Staging/` beside `engine/`.
 - Engine updates: `engine-updates/<version>/` (the newest two kept, plus `rejected.json`) and `engine-backups/<version>/` (state files saved before a newer engine's first start), beside `engine/`. npm's cache during an update: `~/Library/Caches/<bundle id>/npm`, emptied afterwards.
-- `TORLINK_MAC_STATE_DIR` and `TORLINK_MAC_DOWNLOAD_DIR` override both, for verification runs; `TORLINK_MAC_NODE` and `TORLINK_MAC_ENGINE` the engine.
+- `DOWNLINK_STATE_DIR` and `DOWNLINK_DOWNLOAD_DIR` override both, for verification runs; `DOWNLINK_NODE` and `DOWNLINK_ENGINE` the engine.
 
 ## Testing
 
 `swift test` runs headless; it never opens a window and never touches `~/Downloads` or the app's real state.
 
-- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/TorlinkKitTests/Fixtures`), `SearchRunner` against `fake-torlnk.sh` run through a stand-in node, the engine resolver and store, the update installer against a fake npm, the launch fallback through `AppModel` with fake engines, the Node gate, install-location checks, bundletool's notices, prune and manifest on hand-made `node_modules`, `verify-sha256.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic, and the drives logic (classifier, checks, bencode reader, staging, relocation in temp dirs, volume planner and state-file edits). No test mounts a disk or touches `/Volumes`, `~/Library/CloudStorage` or iCloud.
-- **Engine tests** start a real `torlnk serve` from the staged payload (`scripts/make-engine.sh`) in temp dirs (no network: torlink only builds its torrent client on the first successful add). They include an engine restart with a new folder, the launch repair of an item on a missing drive, and a smoke suite: `--version` and the native prebuilds on every node slice this Mac can run (x86_64 under Rosetta), `serve` with `node-datachannel` pruned, and the updater's real self-test. They skip themselves until the payload is staged. Set `TORLINK_MAC_TEST_TORLNK=/path/to/torlnk` to run them against a different torlnk, say the newest npm release installed into a temp prefix; its node is `TORLINK_MAC_NODE`, else the staged node, else the first on PATH.
-- **Network tier**, off by default: `TORLINK_NETWORK_TESTS=1 swift test --filter NetworkTierTests`. It does one live search and downloads part of Big Buck Bunny into a temp dir, then deletes it. It can raise the macOS firewall or local-network prompt, so run it only when you mean to.
+- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/DownlinkKitTests/Fixtures`), `SearchRunner` against `fake-torlnk.sh` run through a stand-in node, the engine resolver and store, the update installer against a fake npm, the launch fallback through `AppModel` with fake engines, the Node gate, install-location checks, bundletool's notices, prune and manifest on hand-made `node_modules`, `verify-sha256.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic, and the drives logic (classifier, checks, bencode reader, staging, relocation in temp dirs, volume planner and state-file edits). No test mounts a disk or touches `/Volumes`, `~/Library/CloudStorage` or iCloud.
+- **Engine tests** start a real `torlnk serve` from the staged payload (`scripts/make-engine.sh`) in temp dirs (no network: torlink only builds its torrent client on the first successful add). They include an engine restart with a new folder, the launch repair of an item on a missing drive, and a smoke suite: `--version` and the native prebuilds on every node slice this Mac can run (x86_64 under Rosetta), `serve` with `node-datachannel` pruned, and the updater's real self-test. They skip themselves until the payload is staged. Set `DOWNLINK_TEST_TORLNK=/path/to/torlnk` to run them against a different torlnk, say the newest npm release installed into a temp prefix; its node is `DOWNLINK_NODE`, else the staged node, else the first on PATH.
+- **Network tier**, off by default: `DOWNLINK_NETWORK_TESTS=1 swift test --filter NetworkTierTests`. It does one live search and downloads part of Big Buck Bunny into a temp dir, then deletes it. It can raise the macOS firewall or local-network prompt, so run it only when you mean to.
 
 After any test run, `pgrep -fl "torlnk.*serve|cli.cjs serve"` should print nothing.
 
-## Keeping a fork current
+## Checking new torlink releases
 
-`scripts/upstream-watch.sh <fork owner/repo>` merges upstream `main` into your fork (`gh repo sync`), refreshes a private clone of the fork in `~/Library/Caches/Torlink/upstream-watch`, installs the newest `torlnk` into a temp prefix and runs these tests against it. A failure posts a macOS notification; the log is `~/Library/Logs/Torlink/upstream-watch.log`. It runs locally, so the fork never needs GitHub Actions. To schedule it, copy the script out of `~/Documents` (launchd jobs can't read that folder without Full Disk Access), for example to `~/Library/Application Support/Torlink/`, and point a LaunchAgent with `StartCalendarInterval` at the copy.
+`scripts/upstream-watch.sh <owner/repo>` refreshes a private clone of this repo in `~/Library/Caches/Downlink/upstream-watch`, installs the newest `torlnk` from npm into a temp prefix and runs the tests against it, so a torlink release that would break the app shows up before anyone updates. A failure posts a macOS notification; the log is `~/Library/Logs/Downlink/upstream-watch.log`. To schedule it, copy the script out of `~/Documents` (launchd jobs can't read that folder without Full Disk Access), for example to `~/Library/Application Support/Downlink/`, and point a LaunchAgent with `StartCalendarInterval` at the copy.
+
+## Credits and licence
+
+- [torlink](https://github.com/baairon/torlink) by [bairon](https://bairon.dev), MIT. The search sources, the download engine and the `serve` API all come from it.
+- [Node.js](https://nodejs.org) and npm, bundled unchanged.
+- Every package inside the app is listed with its licence in `THIRD_PARTY_NOTICES.txt` (Settings > Acknowledgements).
+- Downlink's own code is MIT; see `LICENSE`.

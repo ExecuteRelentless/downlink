@@ -1,6 +1,6 @@
 # Shared by make-engine.sh and bump-engine.sh (sourced, POSIX sh).
 mac="$(cd "$(dirname "$0")/.." && pwd)"
-cache="${TORLINK_BUILD_CACHE:-$HOME/Library/Caches/Torlink/build}"
+cache="${DOWNLINK_BUILD_CACHE:-$HOME/Library/Caches/Downlink/build}"
 registry="https://registry.npmjs.org/"
 . "$mac/engine/versions.env"
 

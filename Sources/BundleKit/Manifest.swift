@@ -1,5 +1,5 @@
 import Foundation
-import TorlinkKit
+import DownlinkKit
 
 public enum ManifestError: Error, Equatable, CustomStringConvertible {
     case unreadable(String)

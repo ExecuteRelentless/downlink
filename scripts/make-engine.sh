@@ -12,8 +12,8 @@ set -eu
 archs="${ARCHS:-arm64 x86_64}"
 key="$( { cat "$mac/engine/versions.env" "$mac/engine/package.json" "$mac/engine/package-lock.json" \
           "$mac/scripts/make-engine.sh" "$mac/scripts/engine-lib.sh" "$mac"/Sources/BundleKit/*.swift \
-          "$mac/Sources/bundletool/main.swift" "$mac/Sources/TorlinkKit/EngineManifest.swift" \
-          "$mac/Sources/TorlinkKit/EngineResolver.swift"; echo "$archs"; } \
+          "$mac/Sources/bundletool/main.swift" "$mac/Sources/DownlinkKit/EngineManifest.swift" \
+          "$mac/Sources/DownlinkKit/EngineResolver.swift"; echo "$archs"; } \
         | /usr/bin/shasum -a 256 | cut -c1-16)"
 out="$cache/engine/$key"
 mkdir -p "$cache/engine"

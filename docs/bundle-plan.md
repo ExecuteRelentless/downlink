@@ -40,7 +40,7 @@ Measured on this Mac on 2026-11-28 unless marked as an estimate or unverified.
 
 ### Repo and machine
 
-- `mac/build/` already holds iCloud conflict copies (`Torlink 3.app`, `Torlink (Debug) 3.app`), so `~/Documents` is syncing build output.
+- `mac/build/` already holds iCloud conflict copies (`Downlink 3.app`, `Downlink (Debug) 3.app`), so `~/Documents` is syncing build output.
 - The root `.gitignore` ignores `package-lock.json`; `mac/.gitignore` must re-include the engine lockfile.
 - The current release app binary is 4.3 MB thin.
 
@@ -88,7 +88,7 @@ Measured on this Mac on 2026-11-28 unless marked as an estimate or unverified.
 - **Isolation.** Pass `--userconfig /dev/null --globalconfig /dev/null --registry https://registry.npmjs.org/ --cache <Caches>/<bundle-id>/npm`, with a minimal environment.
 - **Updates are not pruned** (about 63 MB each).
 - **The system-torlnk override is dropped.** That removes `Settings.torlnkOverride`, `useTorlnk(at:)`, "Locate Manually…", PATH and login-shell discovery, and the Nix and `sudo` outcomes. One code path is what "never break the user" needs.
-- **Developer override stays, environment only.** `TORLINK_MAC_ENGINE` and `TORLINK_MAC_NODE` for `swift run` and tests; `TORLINK_MAC_TEST_TORLNK` keeps working for `upstream-watch.sh`.
+- **Developer override stays, environment only.** `DOWNLINK_ENGINE` and `DOWNLINK_NODE` for `swift run` and tests; `DOWNLINK_TEST_TORLNK` keeps working for `upstream-watch.sh`.
 
 ### B4. Always run `node <cli.cjs> …`
 
@@ -100,7 +100,7 @@ Measured on this Mac on 2026-11-28 unless marked as an estimate or unverified.
 ### B5. Output and caches off iCloud
 
 - Bundles and DMGs go to `mac/build.nosync/`.
-- Downloads and staging go to `${TORLINK_BUILD_CACHE:-~/Library/Caches/Torlink/build}`.
+- Downloads and staging go to `${DOWNLINK_BUILD_CACHE:-~/Library/Caches/Downlink/build}`.
 - Run `xattr -cr` on the bundle before signing.
 
 ## Bundle layout
@@ -108,7 +108,7 @@ Measured on this Mac on 2026-11-28 unless marked as an estimate or unverified.
 ```
 <App>.app/Contents/
   Info.plist                    no LSFileQuarantineEnabled
-  MacOS/Torlink                 universal app binary
+  MacOS/Downlink                 universal app binary
   Helpers/node                  universal, nodejs.org signature intact
   Resources/
     AppIcon.icns
@@ -208,7 +208,7 @@ engine-updates/
 - **`scripts/bump-engine.sh <torlnk> [node]`** regenerates the lockfile with `--package-lock-only --ignore-scripts` and refreshes hashes from `SHASUMS256.txt`.
 - **`mac/.gitignore`** adds `build.nosync/` and `!engine/package-lock.json`.
 - **Reproducibility.** Inputs are fully pinned (node sha256, npm lockfile integrity). Outputs are not bit-identical, because of `hdiutil` and signing metadata. The release notes carry the DMG sha256.
-- **`upstream-watch.sh`** keeps working through `TORLINK_MAC_TEST_TORLNK`.
+- **`upstream-watch.sh`** keeps working through `DOWNLINK_TEST_TORLNK`.
 
 ## README changes
 
@@ -260,7 +260,7 @@ No UI tests. No network in the default suite.
    - Build: `build-app.sh` changes.
    - Verify: `codesign --verify --deep --strict`; the bundle's `Helpers/node … --version`. Do not launch.
 6. **Updater.**
-   - Build: `UpdateInstaller`, the fallback policy, the Node gate; delete `TorlinkUpdater`.
+   - Build: `UpdateInstaller`, the fallback policy, the Node gate; delete `DownlinkUpdater`.
    - Red: installer and fallback tests.
    - Verify: `swift test`.
 7. **Update and Engine UI (impeccable).**
@@ -277,7 +277,7 @@ No UI tests. No network in the default suite.
 
 - **Skills.** karpathy-guidelines; tdd; impeccable for the setup and update UI; code-review at the end.
 - **Never launch the app.** Use `swift build` and `swift test`.
-- **Bundle and DMG builds** run only if `pgrep -f 'Torlink \(Debug\)\.app/Contents/MacOS/Torlink'` prints nothing.
+- **Bundle and DMG builds** run only if `pgrep -f 'Downlink \(Debug\)\.app/Contents/MacOS/Downlink'` prints nothing.
 - **Network.** The build scripts may download node from nodejs.org and torlnk from the npm registry, pinned and verified. Tests must not.
 - **Off limits.** No lldb, no sudo, no global installs, no changes to `/opt/homebrew`, nothing outside `mac/`.
 - **Names may shift.** The drives work is still landing in `mac/Sources`, and the rename pass owns "Downlink".

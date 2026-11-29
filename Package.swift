@@ -2,20 +2,20 @@
 import PackageDescription
 
 let package = Package(
-    name: "Torlink",
+    name: "Downlink",
     platforms: [.macOS(.v15)],
     products: [
-        .executable(name: "Torlink", targets: ["TorlinkApp"]),
+        .executable(name: "Downlink", targets: ["DownlinkApp"]),
     ],
     targets: [
-        .target(name: "TorlinkKit"),
-        .executableTarget(name: "TorlinkApp", dependencies: ["TorlinkKit"]),
+        .target(name: "DownlinkKit"),
+        .executableTarget(name: "DownlinkApp", dependencies: ["DownlinkKit"]),
         // Build-time only: notices, prune and manifest for the bundled engine.
-        .target(name: "BundleKit", dependencies: ["TorlinkKit"]),
+        .target(name: "BundleKit", dependencies: ["DownlinkKit"]),
         .executableTarget(name: "bundletool", dependencies: ["BundleKit"]),
         .testTarget(
-            name: "TorlinkKitTests",
-            dependencies: ["TorlinkKit", "BundleKit"],
+            name: "DownlinkKitTests",
+            dependencies: ["DownlinkKit", "BundleKit"],
             resources: [.copy("Fixtures")]
         ),
     ],

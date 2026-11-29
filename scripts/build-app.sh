@@ -1,7 +1,7 @@
 #!/bin/sh
 # Assemble the app from the SwiftPM build and the staged engine, then ad-hoc sign it.
-#   scripts/build-app.sh debug    -> build.nosync/Torlink (Debug).app  (this Mac's arch)
-#   scripts/build-app.sh release  -> build.nosync/Torlink.app          (universal; ARCHS=arm64 for thin)
+#   scripts/build-app.sh debug    -> build.nosync/Downlink (Debug).app  (this Mac's arch)
+#   scripts/build-app.sh release  -> build.nosync/Downlink.app          (universal; ARCHS=arm64 for thin)
 # The engine (node, npm, the torlnk payload, licences) comes from scripts/make-engine.sh.
 # It is assembled and signed in the build cache, because iCloud's file provider tags folders
 # under ~/Documents (build.nosync included) and codesign refuses to sign over those tags;
@@ -11,16 +11,16 @@ set -eu
 config="${1:-debug}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/engine/versions.env"
-base_id="com.executerelentless.torlink"
+base_id="com.executerelentless.downlink"
 
 case "$config" in
-  debug)   name="Torlink (Debug)"; bundle_id="$base_id.debug"; archs="$(uname -m)" ;;
-  release) name="Torlink";         bundle_id="$base_id";       archs="${ARCHS:-arm64 x86_64}" ;;
+  debug)   name="Downlink (Debug)"; bundle_id="$base_id.debug"; archs="$(uname -m)" ;;
+  release) name="Downlink";         bundle_id="$base_id";       archs="${ARCHS:-arm64 x86_64}" ;;
   *) echo "usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
 
-if pgrep -f 'Torlink \(Debug\)\.app/Contents/MacOS/Torlink' >/dev/null || pgrep -f 'Torlink\.app/Contents/MacOS/Torlink' >/dev/null; then
-  echo "build-app: Torlink is running; quit it first" >&2
+if pgrep -f 'Downlink \(Debug\)\.app/Contents/MacOS/Downlink' >/dev/null || pgrep -f 'Downlink\.app/Contents/MacOS/Downlink' >/dev/null; then
+  echo "build-app: Downlink is running; quit it first" >&2
   exit 1
 fi
 
@@ -30,16 +30,16 @@ cd "$root"
 arch_flags=""
 [ "$config" = release ] && for arch in $archs; do arch_flags="$arch_flags --arch $arch"; done
 # shellcheck disable=SC2086
-swift build -c "$config" --product Torlink $arch_flags
+swift build -c "$config" --product Downlink $arch_flags
 # shellcheck disable=SC2086
-bin_dir="$(swift build -c "$config" --product Torlink $arch_flags --show-bin-path)"
+bin_dir="$(swift build -c "$config" --product Downlink $arch_flags --show-bin-path)"
 
-cache="${TORLINK_BUILD_CACHE:-$HOME/Library/Caches/Torlink/build}"
+cache="${DOWNLINK_BUILD_CACHE:-$HOME/Library/Caches/Downlink/build}"
 app="$cache/app/$name.app"
 out="$root/build.nosync/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
-cp "$bin_dir/Torlink" "$app/Contents/MacOS/Torlink"
+cp "$bin_dir/Downlink" "$app/Contents/MacOS/Downlink"
 cp "$root/Support/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # APFS clones: the 240 MB of node and payload cost no extra disk.
 cp -c "$engine/Helpers/node" "$app/Contents/Helpers/node"
