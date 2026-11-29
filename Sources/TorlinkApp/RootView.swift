@@ -8,6 +8,8 @@ enum Pane: Hashable {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var pane: Pane? = .search
+    @State private var addSheet: AddRequest?
+    @State private var dropTargeted = false
 
     var body: some View {
         switch model.toolPhase {
@@ -46,7 +48,42 @@ struct RootView: View {
                 FooterBar()
             }
         }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    addSheet = AddRequest(prefill: AddMagnetSheet.clipboardMagnet() ?? "")
+                } label: {
+                    Label("Add Magnet Link", systemImage: "plus")
+                }
+                .help("Add a magnet link")
+                .disabled(model.enginePhase != .running)
+            }
+        }
+        .sheet(item: $addSheet) { AddMagnetSheet(prefill: $0.prefill) }
+        .onPasteCommand(of: [.plainText]) { _ in
+            if let magnet = AddMagnetSheet.clipboardMagnet() { addSheet = AddRequest(prefill: magnet) }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let torrents = urls.filter { $0.pathExtension.lowercased() == "torrent" }
+            torrents.forEach(model.addTorrentFile)
+            if !torrents.isEmpty { pane = .downloads }
+            return !torrents.isEmpty
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.torlink, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                    .padding(6)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
+}
+
+struct AddRequest: Identifiable {
+    let id = UUID()
+    let prefill: String
 }
 
 /// The result of the last action, when it needs saying ("Already in your list").

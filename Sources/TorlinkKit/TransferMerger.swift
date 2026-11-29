@@ -20,6 +20,7 @@ public struct DownloadRow: Identifiable, Equatable, Sendable {
     public var detail: String {
         switch status {
         case .queued: return "Waiting"
+        case .completed: return "Done"
         case .failed: return error ?? "Download failed"
         case .paused: return "Paused · " + amount
         case .downloading where progress == 0 && peers == 0: return "Finding peers…"

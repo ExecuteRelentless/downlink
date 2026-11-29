@@ -19,7 +19,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Set by the window so a cancelled quit can bring it back after the close.
+    var reopenWindow: (() -> Void)?
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model.activeDownloadCount > 0 {
+            let alert = NSAlert()
+            alert.messageText = "Quit Torlink?"
+            alert.informativeText = "Downloads pause and pick up next time. Sharing stops while Torlink is closed."
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { reopenWindow?() }
+                return .terminateCancel
+            }
+        }
         Task {
             await model.shutdown()
             sender.reply(toApplicationShouldTerminate: true)

@@ -3,10 +3,16 @@ import TorlinkKit
 
 struct DownloadsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// With Reduce Motion a finished row leaves at once instead of lingering on its checkmark.
+    private var rows: [DownloadRow] {
+        reduceMotion ? model.downloads.filter { $0.status != .completed } : model.downloads
+    }
 
     var body: some View {
         Group {
-            if model.downloads.isEmpty {
+            if rows.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing downloading", systemImage: "arrow.down.circle")
                 } description: {
@@ -14,11 +20,12 @@ struct DownloadsView: View {
                 }
             } else {
                 List {
-                    ForEach(model.downloads) { row in
+                    ForEach(rows) { row in
                         DownloadRowView(row: row)
                     }
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: false))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: rows.map(\.id))
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -50,6 +57,7 @@ private struct RecoveredBanner: View {
 
 struct DownloadRowView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: DownloadRow
     @State private var confirmDelete = false
 
@@ -68,7 +76,19 @@ struct DownloadRowView: View {
                     .monospacedDigit()
                     .lineLimit(2)
             }
-            primaryButton
+            ZStack {
+                if row.status == .completed {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.torlink)
+                        .transition(.opacity)
+                        .accessibilityLabel("Finished")
+                } else {
+                    primaryButton.transition(.opacity)
+                }
+            }
+            .frame(minWidth: 28)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25).delay(0.35), value: row.status)
             Menu {
                 rowMenu
             } label: {
@@ -78,8 +98,10 @@ struct DownloadRowView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("More actions for \(row.name)")
+            .disabled(row.status == .completed)
         }
         .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
         .contextMenu { rowMenu }
         .confirmationDialog("Delete \u{201C}\(row.name)\u{201D} and its files?", isPresented: $confirmDelete) {
             Button("Remove and Delete Files", role: .destructive) { model.deleteFiles(row.id) }

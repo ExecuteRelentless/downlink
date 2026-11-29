@@ -63,6 +63,8 @@ public final class AppModel {
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
     @ObservationIgnored private var previousUploaded: [String: Int64] = [:]
     @ObservationIgnored private var knownSizes: [String: Int64] = [:]
+    /// Rows that just finished, kept briefly at 100% so the list can show the checkmark.
+    @ObservationIgnored private var completing: [String: DownloadRow] = [:]
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         self.environment = environment
@@ -131,6 +133,14 @@ public final class AppModel {
         }
     }
 
+    /// Settings' folder: new downloads go there. Restarts the engine; items already in the
+    /// list keep the folder they were added with.
+    public func setDownloadDir(_ url: URL) async {
+        guard url != settings.downloadDir else { return }
+        settings.downloadDir = url
+        await restartEngine()
+    }
+
     /// The Restart button: a fresh start that may auto-restart once again.
     public func restartEngine() async {
         guard case .ready(let tools) = toolPhase else { return }
@@ -179,7 +189,22 @@ public final class AppModel {
             snapshot: snapshot, queue: stateReader.queue(), history: stateReader.history(),
             knownSizes: knownSizes, previousUploaded: previousUploaded, elapsed: elapsed))
         previousUploaded = result.uploaded
-        if downloads != result.downloads { downloads = result.downloads }
+        let finishedIds = Set(result.finished.map(\.id))
+        for var row in downloads where row.status != .completed && finishedIds.contains(row.id)
+            && !result.downloads.contains(where: { $0.id == row.id }) {
+            row.status = .completed
+            row.progress = 100
+            row.speed = 0
+            row.eta = nil
+            completing[row.id] = row
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.4))
+                self?.completing[row.id] = nil
+                self?.downloads.removeAll { $0.id == row.id && $0.status == .completed }
+            }
+        }
+        let rows = result.downloads + completing.values.filter { done in !result.downloads.contains { $0.id == done.id } }
+        if downloads != rows { downloads = rows }
         if finished != result.finished { finished = result.finished }
         sharingCount = result.sharingCount
         uploadRate = result.uploadRate
@@ -195,6 +220,32 @@ public final class AppModel {
     public func isKnown(_ id: String) -> Bool {
         let id = id.lowercased()
         return pendingIds.contains(id) || downloads.contains { $0.id == id } || finished.contains { $0.id == id }
+    }
+
+    /// A magnet link or info hash typed, pasted or dropped.
+    public func addMagnet(_ text: String) {
+        let magnet = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = MagnetInput.infoHash(from: magnet) else {
+            notice = "That isn't a magnet link or info hash."
+            return
+        }
+        add(id: id) { api, seedTime in try await api.add(magnet: magnet, seedTime: seedTime) }
+    }
+
+    /// serve caps a request body at 1 MB and base64 adds a third, so 700 KB is the limit.
+    public static let maxTorrentFileBytes = 700 * 1024
+
+    public func addTorrentFile(_ url: URL) {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard size <= Self.maxTorrentFileBytes else {
+            notice = "\(url.lastPathComponent) is too large to add (over 700 KB)."
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            notice = "Couldn't read \(url.lastPathComponent)."
+            return
+        }
+        add(id: nil) { api, seedTime in try await api.add(torrent: data, seedTime: seedTime) }
     }
 
     /// The seed limit every add carries: "1s" unless the user keeps sharing.
@@ -309,6 +360,11 @@ public final class AppModel {
 
     public func submitSearch() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if MagnetInput.isMagnetOrHash(text) {
+            addMagnet(text)
+            query = ""
+            return
+        }
         guard !text.isEmpty, let runner = searchRunner else { return }
         let category = self.category
         searchTask?.cancel()
