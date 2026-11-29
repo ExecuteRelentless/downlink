@@ -14,17 +14,25 @@ struct RootView: View {
         case .locating:
             Color.clear
         case .setup(let status):
-            Text(String(describing: status))
+            SetupView(status: status)
         case .ready:
-            NavigationSplitView {
-                List(selection: $pane) {
-                    Label("Search", systemImage: "magnifyingglass").tag(Pane.search)
-                }
-                .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
-            } detail: {
-                switch pane ?? .search {
-                case .search: SearchView()
-                }
+            if case .failed(let message, let tail) = model.enginePhase {
+                EngineFailedView(message: message, stderrTail: tail)
+            } else {
+                main
+            }
+        }
+    }
+
+    private var main: some View {
+        NavigationSplitView {
+            List(selection: $pane) {
+                Label("Search", systemImage: "magnifyingglass").tag(Pane.search)
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
+        } detail: {
+            switch pane ?? .search {
+            case .search: SearchView()
             }
         }
     }

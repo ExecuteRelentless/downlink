@@ -7,6 +7,13 @@ public enum ToolPhase: Equatable, Sendable {
     case ready(Tools)
 }
 
+public enum EnginePhase: Equatable, Sendable {
+    case stopped
+    case starting
+    case running
+    case failed(message: String, stderrTail: String)
+}
+
 public enum SearchPhase: Equatable, Sendable {
     case idle
     case searching
@@ -22,6 +29,9 @@ public final class AppModel {
     public let settings: Settings
 
     public private(set) var toolPhase: ToolPhase = .locating
+    public private(set) var enginePhase: EnginePhase = .stopped
+    /// torlink restored everything paused after a crashed start.
+    public var showRecoveredBanner = false
 
     public var query = ""
     public var category: SearchCategory = .all
@@ -29,6 +39,10 @@ public final class AppModel {
 
     @ObservationIgnored private var searchRunner: SearchRunner?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var engine: EngineProcess?
+    @ObservationIgnored private var engineEvents: Task<Void, Never>?
+    @ObservationIgnored private(set) var api: TorlinkAPI?
+    @ObservationIgnored private var restartedAutomatically = false
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         self.environment = environment
@@ -46,7 +60,8 @@ public final class AppModel {
             return
         }
         toolPhase = .ready(tools)
-        searchRunner = SearchRunner(torlnk: tools.torlnk, environment: childEnvironment(tools))
+        searchRunner = SearchRunner(torlnk: tools.torlnk, environment: tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir))
+        await startEngine(tools)
     }
 
     public func useTorlnk(at url: URL) async {
@@ -54,18 +69,66 @@ public final class AppModel {
         await locateTools()
     }
 
-    /// The environment every torlnk child gets: a PATH that finds node, and app-owned state.
-    func childEnvironment(_ tools: Tools) -> [String: String] {
-        let process = ProcessInfo.processInfo.environment
-        var env: [String: String] = [
-            "PATH": tools.searchPath,
-            "HOME": environment.home.path,
-            "TMPDIR": process["TMPDIR"] ?? NSTemporaryDirectory(),
-            "TORLINK_STATE_DIR": environment.engineStateDir.path,
-            "TORLINK_NO_UPDATE_CHECK": "1",
-        ]
-        if let lang = process["LANG"] { env["LANG"] = lang }
-        return env
+    // MARK: Engine
+
+    private func startEngine(_ tools: Tools) async {
+        await stopEngine()
+        enginePhase = .starting
+        let engine = EngineProcess(config: EngineConfig(
+            torlnk: tools.torlnk,
+            environment: tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir),
+            downloadDir: settings.downloadDir,
+            pidFile: environment.pidFile))
+        self.engine = engine
+        engineEvents = Task { [weak self] in
+            for await event in engine.events { self?.handle(event, from: engine) }
+        }
+        do {
+            api = TorlinkAPI(endpoint: try await engine.start())
+            enginePhase = .running
+        } catch {
+            enginePhase = .failed(
+                message: "The download engine didn't start.", stderrTail: await engine.stderrTail)
+        }
+    }
+
+    private func handle(_ event: EngineEvent, from source: EngineProcess) {
+        guard source === engine else { return }
+        switch event {
+        case .recoveredPaused:
+            showRecoveredBanner = true
+        case .exited(let code, let tail):
+            api = nil
+            guard case .ready(let tools) = toolPhase else { return }
+            if restartedAutomatically {
+                enginePhase = .failed(message: "The download engine stopped (exit code \(code)).", stderrTail: tail)
+            } else {
+                restartedAutomatically = true
+                Task { await startEngine(tools) }
+            }
+        }
+    }
+
+    /// The Restart button: a fresh start that may auto-restart once again.
+    public func restartEngine() async {
+        guard case .ready(let tools) = toolPhase else { return }
+        restartedAutomatically = false
+        await startEngine(tools)
+    }
+
+    private func stopEngine() async {
+        engineEvents?.cancel()
+        engineEvents = nil
+        api = nil
+        if let engine { _ = await engine.stop() }
+        engine = nil
+        enginePhase = .stopped
+    }
+
+    /// Quit: close the pipe so serve flushes its state and exits (downloads resume next launch).
+    public func shutdown() async {
+        cancelSearch()
+        await stopEngine()
     }
 
     // MARK: Search

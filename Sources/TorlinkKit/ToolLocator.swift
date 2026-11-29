@@ -106,3 +106,21 @@ public enum ToolLocator {
         return (value("torlnk"), value("node"))
     }
 }
+
+extension Tools {
+    /// The environment every torlnk child gets: a PATH that finds node, app-owned state,
+    /// no update check, and no WebRTC (node-datachannel burns a core while idle, upstream #119).
+    public func childEnvironment(home: URL, stateDir: URL) -> [String: String] {
+        let process = ProcessInfo.processInfo.environment
+        var env: [String: String] = [
+            "PATH": searchPath,
+            "HOME": home.path,
+            "TMPDIR": process["TMPDIR"] ?? NSTemporaryDirectory(),
+            "TORLINK_STATE_DIR": stateDir.path,
+            "TORLINK_NO_UPDATE_CHECK": "1",
+            "TORLINK_NO_WEBRTC": "1",
+        ]
+        if let lang = process["LANG"] { env["LANG"] = lang }
+        return env
+    }
+}

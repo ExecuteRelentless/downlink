@@ -3,15 +3,15 @@ import TorlinkKit
 
 @main
 struct TorlinkApp: App {
-    @State private var model = AppModel(environment: .live(bundleID: Bundle.main.bundleIdentifier))
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         Window(AppInfo.name, id: "main") {
             RootView()
-                .environment(model)
+                .environment(delegate.model)
                 .frame(minWidth: 860, minHeight: 560)
                 .tint(.torlink)
-                .task { await model.locateTools() }
+                .task { await delegate.model.locateTools() }
         }
         .windowToolbarStyle(.unified)
     }

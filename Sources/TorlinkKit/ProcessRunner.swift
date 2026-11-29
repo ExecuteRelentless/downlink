@@ -92,14 +92,39 @@ final class ExitSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var status: Int32?
     private var waiters: [CheckedContinuation<Int32, Never>] = []
+    private var _onFire: (@Sendable (Int32) -> Void)?
+
+    /// Called once with the exit code; immediately if the signal already fired.
+    var onFire: (@Sendable (Int32) -> Void)? {
+        get { lock.withLock { _onFire } }
+        set {
+            let fired: Int32? = lock.withLock {
+                if status == nil { _onFire = newValue }
+                return status
+            }
+            if let fired { newValue?(fired) }
+        }
+    }
 
     func fire(_ code: Int32) {
-        let pending: [CheckedContinuation<Int32, Never>] = lock.withLock {
+        let (pending, callback): ([CheckedContinuation<Int32, Never>], (@Sendable (Int32) -> Void)?) = lock.withLock {
             status = code
             defer { waiters = [] }
-            return waiters
+            return (waiters, _onFire)
         }
         pending.forEach { $0.resume(returning: code) }
+        callback?(code)
+    }
+
+    /// The exit code, or nil if the process is still running after `timeout`.
+    func wait(timeout: Duration) async -> Int32? {
+        await withTaskGroup(of: Int32?.self) { group in
+            group.addTask { await self.wait() }
+            group.addTask { try? await Task.sleep(for: timeout); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     func wait() async -> Int32 {
