@@ -11,6 +11,10 @@ public enum EngineCall: Equatable, Sendable {
     case control(id: String, ControlAction)
     case setSeedTime(id: String, SeedLimit)
     case add(magnet: String, seedTime: String?)
+    /// Not an engine call: the app moves an online-drive item out of staging again.
+    case retryMove(id: String)
+    /// Not an engine call: the app moves this path to the Trash.
+    case trash(path: String)
 }
 
 /// A confirmation to show before an action runs.
@@ -37,7 +41,18 @@ public enum TransferActions {
     }
 
     private static func calls(_ action: TransferAction, _ row: TransferRow, keepSharing: Bool) -> [EngineCall] {
-        switch (action, row.state) {
+        if let placement = row.placement {
+            switch action {
+            // Items for an online drive are never shared from here.
+            case .share where placement.staged: return []
+            case .retry where row.state == .finished:
+                if case .failed? = placement.relocation { return [.retryMove(id: row.id)] }
+            // The engine's copy is gone: forget it there and trash the moved one.
+            case .delete where placement.finalPath != nil: return [.control(id: row.id, .remove), .trash(path: placement.finalPath!)]
+            default: break
+            }
+        }
+        return switch (action, row.state) {
         case (.pause, .downloading), (.pause, .queued): [.control(id: row.id, .pause)]
         case (.pause, .seeding), (.stopSharing, .seeding): [.control(id: row.id, .stopSeed)]
         case (.resume, .paused): [.control(id: row.id, .resume)]

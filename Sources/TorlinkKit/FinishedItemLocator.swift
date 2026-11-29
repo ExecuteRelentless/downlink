@@ -20,8 +20,14 @@ public enum FinishedItemLocator {
 
     public static func resolve(dir: String, name: String) -> FinishedItem {
         guard let url = path(dir: dir, name: name) else { return .missing }
+        return resolve(url: url)
+    }
+
+    /// An item at a known path, such as one the app moved into an online drive. A plain
+    /// existence check, so a file the provider evicted (dataless) still counts.
+    public static func resolve(url: URL) -> FinishedItem {
         var isDirectory: ObjCBool = false
-        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return .missing }
         return isDirectory.boolValue ? .folder(url, primaryMedia: largestMedia(in: url)) : .file(url)
     }
 

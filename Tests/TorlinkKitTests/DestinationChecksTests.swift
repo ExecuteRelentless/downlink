@@ -153,7 +153,7 @@ indirect enum B {
     @Test func afterMetadataOnlyHoldsAreReturned() {
         let stick = drive(type: "msdos", available: 1 * Self.gb)
         let results = DestinationChecks.postMetadata(stick, facts: facts(total: 5 * Self.gb, files: [("Film: x.mkv", 5 * Self.gb)]))
-        #expect(results.map(\.hold) == [.noSpace(need: 5 * Self.gb, free: 1 * Self.gb), .fileTooLarge(name: "Film: x.mkv", size: 5 * Self.gb)])
+        #expect(results.map(\.hold) == [.noSpace(need: 5 * Self.gb, free: 1 * Self.gb), .fileTooLarge(name: "Film: x.mkv", size: 5 * Self.gb, limit: 4 * Self.gb - 1)])
     }
 
     @Test func refusalsAndWarningsReadAsThePlanSays() {

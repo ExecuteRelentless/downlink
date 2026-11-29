@@ -1,0 +1,207 @@
+import Foundation
+import Testing
+import TorlinkKit
+
+@Suite struct StagingPlannerTests {
+    let staging = URL(fileURLWithPath: "/state/Staging", isDirectory: true)
+
+    func info(_ kind: DestinationKind, _ path: String) -> DestinationInfo {
+        DestinationInfo(path: path, kind: kind, driveName: kind == .internal ? "Macintosh HD" : "Google Drive",
+                        volume: VolumeIdentity(uuid: "HD", remountURL: nil, name: "Macintosh HD", mountPath: "/"),
+                        subpath: "Movies", isOnlineRoot: false, facts: VolumeFacts(resolvedPath: path))
+    }
+
+    @Test func onlineDrivesDownloadIntoStagingAndNeverKeepSharing() {
+        let plan = StagingPlanner.plan(info(.online, "/Users/me/Library/CloudStorage/GoogleDrive-x/Movies"), staging: staging, keepSharing: true)
+        #expect(plan == WritePlan(engineDir: staging, finalDir: URL(fileURLWithPath: "/Users/me/Library/CloudStorage/GoogleDrive-x/Movies", isDirectory: true),
+                                  staged: true, seedTime: "1s"))
+        #expect(StagingPlanner.plan(info(.iCloud, "/Users/me/Documents"), staging: staging, keepSharing: false).engineDir == staging)
+    }
+
+    @Test func otherDrivesAreWrittenDirectlyWithTheUsualSeedTime() {
+        let disk = info(.external, "/Volumes/Elements/Movies")
+        #expect(StagingPlanner.plan(disk, staging: staging, keepSharing: true)
+            == WritePlan(engineDir: URL(fileURLWithPath: "/Volumes/Elements/Movies", isDirectory: true),
+                         finalDir: URL(fileURLWithPath: "/Volumes/Elements/Movies", isDirectory: true), staged: false, seedTime: nil))
+        #expect(StagingPlanner.plan(disk, staging: staging, keepSharing: false).seedTime == "1s")
+    }
+
+    func entry(_ relocation: Relocation? = nil, kind: DestinationKind = .online) -> LedgerEntry {
+        LedgerEntry(requestedDir: "/cloud/Movies", engineDir: "/state/Staging", kind: kind, driveName: "Google Drive",
+                    volume: VolumeIdentity(uuid: "HD", remountURL: nil, name: "Macintosh HD", mountPath: "/"), relocation: relocation)
+    }
+
+    @Test func waitsForTheDownloadThenStopsSharingThenMoves() {
+        #expect(StagingPlanner.next(entry(), rowState: .downloading, seeding: false, sourceExists: true) == .wait)
+        #expect(StagingPlanner.next(entry(), rowState: .paused, seeding: false, sourceExists: true) == .wait)
+        #expect(StagingPlanner.next(entry(), rowState: .seeding, seeding: true, sourceExists: true) == .stopSharing)
+        #expect(StagingPlanner.next(entry(), rowState: .finished, seeding: true, sourceExists: true) == .stopSharing,
+                "never moves while the engine still shares it")
+        #expect(StagingPlanner.next(entry(), rowState: .finished, seeding: false, sourceExists: true) == .move)
+        #expect(StagingPlanner.next(entry(.pending), rowState: .finished, seeding: false, sourceExists: true) == .move)
+    }
+
+    @Test func movedIsDoneAndFailedWaitsForTryAgain() {
+        #expect(StagingPlanner.next(entry(.moved(path: "/cloud/Movies/a")), rowState: .finished, seeding: false, sourceExists: false) == .done)
+        #expect(StagingPlanner.next(entry(.failed(message: "x")), rowState: .finished, seeding: false, sourceExists: true) == .awaitRetry)
+    }
+
+    @Test func aMoveInterruptedByAQuitIsPickedUpAfterRelaunch() {
+        let moving = entry(.moving(target: "/cloud/Movies/a"))
+        #expect(StagingPlanner.next(moving, rowState: .finished, seeding: false, sourceExists: true) == .move)
+        #expect(StagingPlanner.next(moving, rowState: .finished, seeding: false, sourceExists: false) == .markMoved(path: "/cloud/Movies/a"))
+        #expect(StagingPlanner.next(moving, rowState: .missing, seeding: false, sourceExists: false) == .markMoved(path: "/cloud/Movies/a"))
+    }
+
+    @Test func directItemsNeedNothing() {
+        #expect(StagingPlanner.next(entry(kind: .external), rowState: .finished, seeding: false, sourceExists: true) == .none)
+    }
+}
+
+@Suite(.serialized) struct RelocatorTests {
+    @Test func movesAFileIntoAFolderItCreates() throws {
+        let dir = try TempDir()
+        let file = try dir.file("Staging/Film.mkv", "data")
+        let moved = try Relocator.move(file, into: dir.path("cloud/Movies"))
+        #expect(moved == dir.path("cloud/Movies/Film.mkv"))
+        #expect(try String(contentsOf: moved, encoding: .utf8) == "data")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func movesAFolderWithItsContents() throws {
+        let dir = try TempDir()
+        try dir.file("Staging/Show/e1.mkv", "1")
+        let moved = try Relocator.move(dir.path("Staging/Show"), into: dir.path("cloud"))
+        #expect(moved.path == dir.path("cloud/Show").path)
+        #expect(FileManager.default.fileExists(atPath: dir.path("cloud/Show/e1.mkv").path))
+    }
+
+    @Test func collisionsGetFinderStyleNames() throws {
+        let dir = try TempDir()
+        try dir.file("cloud/Film.mkv", "old")
+        try dir.file("cloud/Film 2.mkv", "old")
+        try dir.file("cloud/Show/x", "old")
+        #expect(try Relocator.move(try dir.file("s/Film.mkv", "new"), into: dir.path("cloud")) == dir.path("cloud/Film 3.mkv"))
+        try dir.file("s/Show/y", "new")
+        #expect(try Relocator.move(dir.path("s/Show"), into: dir.path("cloud")).path == dir.path("cloud/Show 2").path)
+        #expect(try Relocator.move(try dir.file("s2/Film.mkv", "newer"), into: dir.path("cloud")) == dir.path("cloud/Film 4.mkv"))
+    }
+
+    @Test func aMissingSourceThrows() throws {
+        let dir = try TempDir()
+        #expect(throws: (any Error).self) { try Relocator.move(dir.path("gone.mkv"), into: dir.path("cloud")) }
+    }
+
+    @Test func anUnwritableDestinationThrowsAndKeepsTheSource() throws {
+        let dir = try TempDir()
+        let file = try dir.file("Staging/Film.mkv", "data")
+        let locked = dir.path("locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(throws: (any Error).self) { try Relocator.move(file, into: locked) }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+}
+
+@Suite struct PlacementDecoratorTests {
+    let cloud = VolumeIdentity(uuid: "HD", remountURL: nil, name: "Macintosh HD", mountPath: "/")
+
+    func staged(_ relocation: Relocation?, hold: Hold? = nil) -> DestinationLedger {
+        var ledger = DestinationLedger()
+        ledger["a"] = LedgerEntry(requestedDir: "/Users/me/Library/CloudStorage/GoogleDrive-x/Movies", engineDir: "/state/Staging",
+                                  kind: .online, driveName: "Google Drive", volume: cloud, hold: hold, relocation: relocation)
+        return ledger
+    }
+
+    func row(_ state: TransferState, error: String? = nil) -> TransferRow {
+        TransferRow(id: "a", name: "Film.mkv", state: state, progress: state == .downloading ? 40 : 100, totalBytes: 100,
+                    error: error, magnet: "magnet:?xt=urn:btih:a", dir: "/state/Staging")
+    }
+
+    func decorate(_ row: TransferRow, _ ledger: DestinationLedger) -> TransferRow {
+        PlacementDecorator.apply([row], ledger: ledger, mounted: ["/"])[0]
+    }
+
+    @Test func aStagedDownloadReadsNormallyUntilItFinishes() {
+        let r = decorate(row(.downloading), staged(nil))
+        #expect(r.placement?.staged == true)
+        #expect(TransferText.statusLine(r) == "Finding peers…" || TransferText.statusLine(r).hasPrefix("Stalled"))
+    }
+
+    @Test func aFinishedStagedItemIsMoving() {
+        for relocation: Relocation? in [nil, .pending, .moving(target: "/x/Film.mkv")] {
+            for state: TransferState in [.finished, .seeding] {
+                let r = decorate(row(state), staged(relocation))
+                #expect(TransferText.statusLine(r) == "Moving to Google Drive…")
+                #expect(TransferText.compactStatus(r) == "Moving…")
+            }
+        }
+    }
+
+    @Test func aMovedItemIsInItsDriveAndLocatedByItsFinalPath() {
+        let r = decorate(row(.missing), staged(.moved(path: "/Users/me/Library/CloudStorage/GoogleDrive-x/Movies/Film 2.mkv")))
+        #expect(r.state == .finished, "the staging copy is gone on purpose")
+        #expect(r.placement?.finalPath == "/Users/me/Library/CloudStorage/GoogleDrive-x/Movies/Film 2.mkv")
+        #expect(TransferText.statusLine(r) == "In Google Drive")
+        #expect(TransferText.compactStatus(r) == "In Google Drive")
+    }
+
+    @Test func aMovedItemIsMissingWhenTheAppFoundItsFinalPathGone() {
+        let ledger = staged(.moved(path: "/gone/Film.mkv"))
+        let r = PlacementDecorator.apply([row(.missing)], ledger: ledger, mounted: ["/"], missingFinal: ["a"])[0]
+        #expect(r.state == .missing)
+        #expect(TransferText.statusLine(r) == "Files not found")
+    }
+
+    @Test func aFailedMoveSaysWhyAndOffersTryAgain() {
+        let r = decorate(row(.finished), staged(.failed(message: "The folder is read-only")))
+        #expect(TransferText.statusLine(r) == "Couldn't move to Google Drive – The folder is read-only")
+        #expect(TransferText.compactStatus(r) == "Move failed")
+        #expect(TransferActions.plan(.retry, rows: [r], keepSharing: false) == [.retryMove(id: "a")])
+    }
+
+    @Test func onlineItemsAreNeverShared() {
+        for relocation: Relocation? in [nil, .moved(path: "/x/Film.mkv"), .failed(message: "m")] {
+            let r = decorate(row(.finished), staged(relocation))
+            #expect(TransferActions.plan(.share, rows: [r], keepSharing: true).isEmpty)
+        }
+        var plain = row(.finished)
+        plain.dir = "/Users/me/Downloads"
+        #expect(!TransferActions.plan(.share, rows: [decorate(plain, DestinationLedger())], keepSharing: false).isEmpty)
+    }
+
+    @Test func deletingAMovedItemForgetsItAndTrashesTheFinalCopy() {
+        let r = decorate(row(.finished), staged(.moved(path: "/x/Film 2.mkv")))
+        #expect(TransferActions.plan(.delete, rows: [r], keepSharing: false) == [.control(id: "a", .remove), .trash(path: "/x/Film 2.mkv")])
+    }
+
+    @Test func spaceAndSizeHoldsExplainThePause() {
+        var ledger = DestinationLedger()
+        let elements = VolumeIdentity(uuid: "U1", remountURL: nil, name: "Elements", mountPath: "/Volumes/Elements")
+        ledger["a"] = LedgerEntry(requestedDir: "/Volumes/Elements/Movies", engineDir: "/Volumes/Elements/Movies", kind: .external,
+                                  driveName: "Elements", volume: elements, hold: .noSpace(need: 13_314_398_618, free: 3_328_599_654))
+        let space = PlacementDecorator.apply([row(.paused)], ledger: ledger, mounted: ["/", "/Volumes/Elements"])[0]
+        #expect(TransferText.statusLine(space) == "Paused – not enough space on \u{201C}Elements\u{201D} (needs 12.4 GB, 3.1 GB free)")
+        #expect(TransferText.compactStatus(space) == "Not enough space")
+
+        ledger["a"]?.hold = .fileTooLarge(name: "Film.mkv", size: 5 << 30, limit: (4 << 30) - 1)
+        let size = PlacementDecorator.apply([row(.paused)], ledger: ledger, mounted: ["/", "/Volumes/Elements"])[0]
+        #expect(TransferText.statusLine(size) == "Paused – \u{201C}Elements\u{201D} can't hold files over 4 GB")
+        #expect(TransferText.compactStatus(size) == "File too large")
+
+        // Once resumed, the hold no longer speaks for the row.
+        let resumed = PlacementDecorator.apply([row(.downloading)], ledger: ledger, mounted: ["/", "/Volumes/Elements"])[0]
+        #expect(!TransferText.statusLine(resumed).hasPrefix("Paused"))
+    }
+
+    @Test func engineErrorsAreTranslatedForTheDrive() {
+        var ledger = DestinationLedger()
+        ledger["a"] = LedgerEntry(requestedDir: "/Volumes/E", engineDir: "/Volumes/E", kind: .external, driveName: "E",
+                                  volume: VolumeIdentity(uuid: "U", remountURL: nil, name: "E", mountPath: "/Volumes/E"))
+        let r = PlacementDecorator.apply([row(.failed, error: "EIO: i/o error, read")], ledger: ledger, mounted: ["/", "/Volumes/E"])[0]
+        #expect(TransferText.statusLine(r) == "Error: The drive stopped responding")
+        let legacy = PlacementDecorator.apply([row(.failed, error: "ENOSPC: no space left")], ledger: DestinationLedger(), mounted: ["/"])[0]
+        #expect(legacy.error == "The drive is full")
+    }
+}

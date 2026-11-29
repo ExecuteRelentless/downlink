@@ -169,7 +169,7 @@ import TorlinkKit
         let dir = try TempDir()
         let file = dir.path("d.json")
         var ledger = DestinationLedger()
-        let holds: [Hold] = [.disconnected, .ejecting, .noSpace(need: 1, free: 0), .fileTooLarge(name: "a.mkv", size: 5), .fileTooLarge(name: nil, size: 6)]
+        let holds: [Hold] = [.disconnected, .ejecting, .noSpace(need: 1, free: 0), .fileTooLarge(name: "a.mkv", size: 5, limit: 4), .fileTooLarge(name: nil, size: 6, limit: 4)]
         let moves: [Relocation] = [.pending, .moving(target: "/t"), .moved(path: "/p"), .failed(message: "m")]
         for (i, hold) in holds.enumerated() { var e = entry; e.hold = hold; ledger["h\(i)"] = e }
         for (i, move) in moves.enumerated() { var e = entry; e.relocation = move; ledger["r\(i)"] = e }

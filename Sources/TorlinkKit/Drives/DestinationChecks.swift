@@ -21,7 +21,7 @@ public enum CheckResult: Equatable, Sendable {
     public var hold: Hold? {
         switch self {
         case .noSpace(_, let need, let free): .noSpace(need: need, free: free)
-        case .fileTooLarge(_, let name, let size, _, _): .fileTooLarge(name: name, size: size)
+        case .fileTooLarge(_, let name, let size, let limit, _): .fileTooLarge(name: name, size: size, limit: limit)
         default: nil
         }
     }

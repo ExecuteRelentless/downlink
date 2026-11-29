@@ -113,7 +113,12 @@ private struct GeneralFields: View {
             Field("Size") { Text(row.totalBytes.map { Format.bytes($0) } ?? "Unknown") }
             Field("Where") {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(Self.abbreviated(model.folder(for: row)))
+                    if let place = model.whereLine(row) {
+                        Image(systemName: place.symbol)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(model.whereLine(row)?.text ?? Self.abbreviated(model.folder(for: row)))
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -148,6 +153,9 @@ private struct GeneralFields: View {
             if let error = row.error {
                 Field("Error") { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             }
+        }
+        .task(id: row.placement?.requestedDir) {
+            if let dir = row.placement?.requestedDir { await model.inspect(URL(fileURLWithPath: dir, isDirectory: true)) }
         }
     }
 

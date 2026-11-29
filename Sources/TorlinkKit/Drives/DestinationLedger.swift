@@ -5,7 +5,7 @@ public enum Hold: Equatable, Sendable {
     case disconnected
     case ejecting
     case noSpace(need: Int64, free: Int64)
-    case fileTooLarge(name: String?, size: Int64)
+    case fileTooLarge(name: String?, size: Int64, limit: Int64)
 }
 
 /// Where an online-drive item is on its way from the staging folder to the chosen one.
@@ -127,7 +127,9 @@ extension Hold: Codable {
         case "disconnected": self = .disconnected
         case "ejecting": self = .ejecting
         case "noSpace": self = .noSpace(need: try c.decode(Int64.self, forKey: Tagged("need")), free: try c.decode(Int64.self, forKey: Tagged("free")))
-        case "fileTooLarge": self = .fileTooLarge(name: try c.decodeIfPresent(String.self, forKey: Tagged("name")), size: try c.decode(Int64.self, forKey: Tagged("size")))
+        case "fileTooLarge":
+            self = .fileTooLarge(name: try c.decodeIfPresent(String.self, forKey: Tagged("name")), size: try c.decode(Int64.self, forKey: Tagged("size")),
+                                 limit: try c.decode(Int64.self, forKey: Tagged("limit")))
         case let other: throw DecodingError.dataCorruptedError(forKey: Tagged("kind"), in: c, debugDescription: "unknown hold \(other)")
         }
     }
@@ -141,10 +143,11 @@ extension Hold: Codable {
             try c.encode("noSpace", forKey: Tagged("kind"))
             try c.encode(need, forKey: Tagged("need"))
             try c.encode(free, forKey: Tagged("free"))
-        case .fileTooLarge(let name, let size):
+        case .fileTooLarge(let name, let size, let limit):
             try c.encode("fileTooLarge", forKey: Tagged("kind"))
             try c.encodeIfPresent(name, forKey: Tagged("name"))
             try c.encode(size, forKey: Tagged("size"))
+            try c.encode(limit, forKey: Tagged("limit"))
         }
     }
 }

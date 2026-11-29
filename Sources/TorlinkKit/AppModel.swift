@@ -105,6 +105,9 @@ public final class AppModel {
     @ObservationIgnored private var alertReply: CheckedContinuation<(DriveAlertButton, URL?), Never>?
     /// Ids whose post-metadata check is under way.
     @ObservationIgnored private var postChecking: Set<String> = []
+    /// Online-drive items being moved out of staging, and those asked to stop sharing first.
+    @ObservationIgnored private var relocating: Set<String> = []
+    @ObservationIgnored private var stopRequested: Set<String> = []
     /// Swapped in tests; the real one asks macOS.
     @ObservationIgnored public var mountedVolumes: @Sendable () -> [String] = Volumes.mountedPaths
 
@@ -313,10 +316,11 @@ public final class AppModel {
         sharingCount = result.sharingCount
         uploadRate = result.uploadRate
         let missing = Set(result.finished.filter { !exists($0) }.map(\.id))
-        var rows = TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing)
-        for i in rows.indices {
-            if let error = rows[i].error { rows[i].error = EngineErrorText.plain(error, kind: ledger[rows[i].id]?.kind ?? .internal) }
-        }
+        let missingFinal = Set(result.finished.filter { movedPath($0.id).map { !FileManager.default.fileExists(atPath: $0) } ?? false }.map(\.id))
+        let rows = PlacementDecorator.apply(
+            TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing),
+            ledger: ledger, mounted: mountedPaths, missingFinal: missingFinal)
+        driveRelocations(rows)
         if transfers != rows { transfers = rows }
         let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
         if totals != newTotals { totals = newTotals }
@@ -436,7 +440,6 @@ public final class AppModel {
             return drop()
         }
 
-        let engineTarget = target
         let facts = source.facts
         let staging = info.isStaged ? await inspect(environment.stagingDir) : nil
         let findings = DestinationChecks.preAdd(
@@ -449,8 +452,13 @@ public final class AppModel {
             return drop()
         }
 
-        let staged = info.isStaged
-        switch await Task.detached(operation: { [target] in WriteProbe.check(target, cloud: staged) }).value {
+        let plan = StagingPlanner.plan(info, staging: environment.stagingDir, keepSharing: settings.keepSharing)
+        let engineTarget = plan.engineDir
+        let staged = plan.staged
+        switch await Task.detached(operation: { [target, engineTarget] in
+            let probe = WriteProbe.check(target, cloud: staged)
+            return probe == .ok && staged ? WriteProbe.check(engineTarget, cloud: false) : probe
+        }).value {
         case .ok: break
         case .blocked:
             _ = await ask(DrivePrompts.blockedAlert(appName: AppInfo.name))
@@ -464,7 +472,7 @@ public final class AppModel {
             notice = "The download engine isn't running."
             return drop()
         }
-        let seedTime = addSeedTime
+        let seedTime = plan.seedTime
         do {
             let result: AddResult = switch source {
             case .magnet(let magnet, _, _): try await api.add(magnet: magnet, seedTime: seedTime)
@@ -691,6 +699,11 @@ public final class AppModel {
                         guard let self, let id = MagnetInput.infoHash(from: magnet) else { continue }
                         self.pendingIds.insert(id)
                         await self.enqueueAdd(.magnet(magnet, id: id, facts: nil), to: retryDirs[magnet] ?? nil).value
+                    case .retryMove(let id):
+                        self?.ledger[id]?.relocation = .pending
+                        self?.saveLedger()
+                    case .trash(let path):
+                        try await Task.detached { try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil) }.value
                     }
                 } catch {
                     firstError = firstError ?? error
@@ -749,14 +762,74 @@ public final class AppModel {
         }
     }
 
-    /// The folder a transfer downloads into.
+    /// The folder a transfer is in: the online drive's folder once moved there.
     public func folder(for row: TransferRow) -> URL {
-        row.dir.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? downloadDir
+        if let final = row.placement?.finalPath { return URL(fileURLWithPath: final).deletingLastPathComponent() }
+        return row.dir.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? downloadDir
     }
 
     /// Where a transfer's data is so far, or `.missing`.
     public func locate(_ row: TransferRow) -> FinishedItem {
-        FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name)
+        if let final = row.placement?.finalPath { return FinishedItemLocator.resolve(url: URL(fileURLWithPath: final)) }
+        return FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name)
+    }
+
+    /// The inspector's Where: "Elements ▸ Movies", "Google Drive ▸ Movies (kept on this Mac
+    /// until finished)", with the drive's symbol. Nil until the folder has been read.
+    public func whereLine(_ row: TransferRow) -> (symbol: String, text: String)? {
+        guard let placement = row.placement,
+              let info = place(URL(fileURLWithPath: placement.requestedDir, isDirectory: true)) else { return nil }
+        var text = DestinationText.whereLine(info)
+        if placement.staged, placement.finalPath == nil { text += " (kept on this Mac until finished)" }
+        return (DestinationText.symbol(placement.kind), text)
+    }
+
+    private func movedPath(_ id: String) -> String? {
+        if case .moved(let path)? = ledger[id]?.relocation { path } else { nil }
+    }
+
+    // MARK: Online drives
+
+    /// Each poll: stop sharing finished online-drive items, then move them out of staging.
+    private func driveRelocations(_ rows: [TransferRow]) {
+        for row in rows {
+            guard let entry = ledger[row.id], entry.kind.isOnline, !relocating.contains(row.id) else { continue }
+            let source = FinishedItemLocator.path(dir: entry.engineDir, name: row.name)
+            switch StagingPlanner.next(entry, rowState: row.state, seeding: row.state == .seeding, sourceExists: source != nil) {
+            case .stopSharing:
+                if stopRequested.insert(row.id).inserted { control(row.id, .stopSeed) }
+            case .move:
+                if let source { relocate(row.id, from: source, into: URL(fileURLWithPath: entry.requestedDir, isDirectory: true)) }
+            case .markMoved(let path):
+                ledger[row.id]?.relocation = .moved(path: path)
+                saveLedger()
+            case .none, .wait, .done, .awaitRetry:
+                break
+            }
+        }
+    }
+
+    /// Off the main actor; the ledger records the target first so a quit mid-move resumes.
+    private func relocate(_ id: String, from source: URL, into dir: URL) {
+        relocating.insert(id)
+        Task { [weak self] in
+            let target = await Task.detached { Relocator.target(for: source, into: dir) }.value
+            self?.ledger[id]?.relocation = .moving(target: target.path)
+            self?.saveLedger()
+            let outcome: Relocation
+            do {
+                try await Task.detached { try Relocator.move(source, to: target) }.value
+                outcome = .moved(path: target.path)
+            } catch {
+                outcome = .failed(message: (error as NSError).localizedFailureReason ?? error.localizedDescription)
+            }
+            guard let self else { return }
+            if self.ledger[id] != nil { self.ledger[id]?.relocation = outcome }
+            self.saveLedger()
+            self.relocating.remove(id)
+            self.stopRequested.remove(id)
+            self.refreshSoon()
+        }
     }
 
     /// The folder a finished item was downloaded into.
@@ -770,7 +843,8 @@ public final class AppModel {
     }
 
     public func exists(_ row: FinishedRow) -> Bool {
-        FinishedItemLocator.path(dir: folder(for: row).path, name: row.name) != nil
+        if let final = movedPath(row.id) { return FileManager.default.fileExists(atPath: final) }
+        return FinishedItemLocator.path(dir: folder(for: row).path, name: row.name) != nil
     }
 
     static func describe(_ error: Error) -> String {

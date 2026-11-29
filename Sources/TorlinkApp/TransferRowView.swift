@@ -169,9 +169,14 @@ extension TransferRow {
         !TransferActions.plan(action, rows: [self], keepSharing: false).isEmpty
     }
 
-    /// The one action a row's control button offers in this state.
+    /// The one action a row's control button offers in this state. An online-drive item is
+    /// never shared; a failed move offers Try Again.
     var control: (symbol: String, label: String, action: TransferAction)? {
-        switch state {
+        if let placement, placement.staged, state == .finished || state == .seeding {
+            if case .failed? = placement.relocation { return ("arrow.clockwise.circle.fill", "Try Again", .retry) }
+            return nil
+        }
+        return switch state {
         case .downloading, .queued: ("pause.circle.fill", "Pause", .pause)
         case .paused: ("play.circle.fill", "Resume", .resume)
         case .failed: ("arrow.clockwise.circle.fill", "Retry", .retry)

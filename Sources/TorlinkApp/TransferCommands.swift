@@ -44,6 +44,7 @@ struct TransferCommands: Commands {
             Divider()
             Button("Share") { model.apply(.share, to: ui.selection) }
                 .disabled(!model.can(.share, ui.selection))
+                .help(onlineOnly(ui.selection) ? Self.onlineShareHelp : "")
             Button("Stop Sharing") { model.apply(.stopSharing, to: ui.selection) }
                 .disabled(!model.can(.stopSharing, ui.selection))
             Divider()
@@ -106,6 +107,14 @@ struct TransferCommands: Commands {
 
     private var allIds: Set<String> { Set(model.transfers.map(\.id)) }
 
+    static let onlineShareHelp = "Items in an online drive can't be shared from here."
+
+    /// Everything selected is bound for an online drive, which is why Share is off.
+    private func onlineOnly(_ ids: Set<String>) -> Bool {
+        let rows = model.transfers(ids)
+        return !rows.isEmpty && rows.allSatisfy { $0.placement?.staged == true }
+    }
+
     /// Finished and missing items: nothing is moving, so nothing to confirm.
     private var finishedIds: Set<String> {
         Set(model.transfers.filter { $0.state == .finished || $0.state == .missing }.map(\.id))
@@ -150,7 +159,12 @@ struct TransferContextMenu: View {
         } else {
             let rows = model.transfers(ids)
             ForEach(applicable(rows), id: \.self) { action in
-                Button(action.title) { model.apply(action, to: ids) }
+                Button(title(action, rows)) { model.apply(action, to: ids) }
+            }
+            if rows.contains(where: { $0.state == .finished && $0.placement?.staged == true }) {
+                Button("Share") {}
+                    .disabled(true)
+                    .help(TransferCommands.onlineShareHelp)
             }
             Divider()
             Button("Open") { rows.first.map { ui.open($0, model) } }
@@ -170,6 +184,12 @@ struct TransferContextMenu: View {
                 openWindow(id: "inspector")
             }
         }
+    }
+
+    /// Retry on a failed move reads "Try Again".
+    private func title(_ action: TransferAction, _ rows: [TransferRow]) -> String {
+        guard action == .retry, rows.allSatisfy({ $0.state == .finished }) else { return action.title }
+        return "Try Again"
     }
 
     /// Row actions that apply. On a failed row Resume and Retry do the same thing, so only

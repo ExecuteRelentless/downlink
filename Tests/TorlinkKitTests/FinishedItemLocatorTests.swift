@@ -61,4 +61,12 @@ import TorlinkKit
         #expect(FinishedItemLocator.resolve(dir: root + "/downloads", name: "What? Now")
             == .folder(dir.path("downloads/What? Now"), primaryMedia: dir.path("downloads/What? Now/a.mkv")))
     }
+
+    @Test func aMovedItemIsResolvedByItsOwnPath() throws {
+        try bytes("cloud/Film 2.mkv", 3)
+        try bytes("cloud/Show/a.mkv", 3)
+        #expect(FinishedItemLocator.resolve(url: dir.path("cloud/Film 2.mkv")) == .file(dir.path("cloud/Film 2.mkv")))
+        #expect(FinishedItemLocator.resolve(url: dir.path("cloud/Show")) == .folder(dir.path("cloud/Show"), primaryMedia: dir.path("cloud/Show/a.mkv")))
+        #expect(FinishedItemLocator.resolve(url: dir.path("cloud/gone.mkv")) == .missing)
+    }
 }

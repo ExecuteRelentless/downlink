@@ -15,9 +15,11 @@ public enum TransferText {
         }
     }
 
-    /// The last line: the state, with peers and speed while something moves.
+    /// The last line: the state, with peers and speed while something moves. What the app
+    /// knows about the drive comes first.
     public static func statusLine(_ row: TransferRow) -> String {
-        switch row.state {
+        if let text = placementStatus(row)?.full { return text }
+        return switch row.state {
         case .downloading where row.peers == 0:
             row.progress == 0 ? "Finding peers…" : "Stalled – no peers connected"
         case .downloading: "Downloading from \(Format.peers(row.peers)) – ↓ \(Format.rate(row.downSpeed))"
@@ -33,7 +35,8 @@ public enum TransferText {
 
     /// The right-hand text of a compact row.
     public static func compactStatus(_ row: TransferRow) -> String {
-        switch row.state {
+        if let text = placementStatus(row)?.compact { return text }
+        return switch row.state {
         case .downloading:
             if let eta = row.eta { "\(Format.eta(eta)) remaining" }
             else if row.downSpeed > 0 { "↓ \(Format.rate(row.downSpeed))" }
@@ -63,6 +66,28 @@ public enum TransferText {
             .replacingOccurrences(of: " – ↑", with: ", upload speed")
             .replacingOccurrences(of: " – ", with: ", ")
         return "\(row.progress) percent, \(status)"
+    }
+
+    /// The drive's say over the status: holds, moves into an online drive.
+    private static func placementStatus(_ row: TransferRow) -> (full: String, compact: String)? {
+        guard let p = row.placement else { return nil }
+        let drive = DestinationText.quoted(p.driveName)
+        if row.state == .paused, let hold = p.hold {
+            switch hold {
+            case .noSpace(let need, let free):
+                return ("Paused – not enough space on \(drive) (needs \(Format.size(need)), \(Format.size(free)) free)", "Not enough space")
+            case .fileTooLarge(_, _, let limit):
+                return ("Paused – \(drive) can't hold files over \(Format.size(limit + 1))", "File too large")
+            case .disconnected, .ejecting:
+                break
+            }
+        }
+        guard p.staged, [.finished, .seeding].contains(row.state) else { return nil }
+        switch p.relocation {
+        case .moved?: return ("In \(p.driveName)", "In \(p.driveName)")
+        case .failed(let message)?: return ("Couldn't move to \(p.driveName) – \(message)", "Move failed")
+        default: return ("Moving to \(p.driveName)…", "Moving…")
+        }
     }
 
     /// "503.90 MB of 1.20 GB (42%) – 4m 12s remaining", or "42%" with no known size.
