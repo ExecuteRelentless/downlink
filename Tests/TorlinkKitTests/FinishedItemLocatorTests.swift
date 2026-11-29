@@ -50,4 +50,15 @@ import TorlinkKit
     @Test func goneFromDisk() {
         #expect(FinishedItemLocator.resolve(dir: root + "/downloads", name: "Deleted.mkv") == .missing)
     }
+
+    @Test func aFileNameWithReservedCharactersIsFoundWhereTheEngineWroteIt() throws {
+        // fs-chunk-store strips < > : " / \ | ? * and control characters from each file's name.
+        try bytes("downloads/Movie Part 2.mkv", 4)
+        #expect(FinishedItemLocator.resolve(dir: root + "/downloads", name: "Movie: Part 2.mkv")
+            == .file(dir.path("downloads/Movie Part 2.mkv")))
+        // A root folder name is not sanitised, so a folder keeps its name.
+        try bytes("downloads/What? Now/a.mkv", 4)
+        #expect(FinishedItemLocator.resolve(dir: root + "/downloads", name: "What? Now")
+            == .folder(dir.path("downloads/What? Now"), primaryMedia: dir.path("downloads/What? Now/a.mkv")))
+    }
 }

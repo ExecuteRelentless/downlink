@@ -8,9 +8,10 @@ public enum FinishedItem: Equatable, Sendable {
 }
 
 /// Where a finished torrent's data is. webtorrent writes every file to
-/// `path.join(dir, file.path)`, and parse-torrent builds file.path from the torrent's name
-/// with no sanitising on macOS, so the item is exactly `dir/<name>`: a file for a
-/// single-file torrent, a folder otherwise.
+/// `path.join(dir, file.path)` and parse-torrent builds file.path from the torrent's name, so
+/// the item is `dir/<name>`: a file for a single-file torrent, a folder otherwise. One
+/// exception: fs-chunk-store strips reserved characters from each file's own name (not from
+/// folder names), so a single file "Movie: Part 2.mkv" is on disk as "Movie Part 2.mkv".
 public enum FinishedItemLocator {
     static let mediaExtensions: Set<String> = [
         "mkv", "mp4", "m4v", "mov", "avi", "wmv", "webm", "mpg", "mpeg", "ts", "m2ts", "ogv",
@@ -40,7 +41,16 @@ public enum FinishedItemLocator {
         }
         guard !parts.isEmpty else { return nil }
         let url = parts.reduce(URL(fileURLWithPath: dir, isDirectory: true)) { $0.appendingPathComponent($1) }
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let stripped = sanitised(parts[parts.count - 1])
+        guard !stripped.isEmpty, stripped != parts[parts.count - 1] else { return nil }
+        let fallback = url.deletingLastPathComponent().appendingPathComponent(stripped)
+        return FileManager.default.fileExists(atPath: fallback.path) ? fallback : nil
+    }
+
+    /// fs-chunk-store's `filename-reserved-regex`: `[<>:"/\\|?*\u0000-\u001F]`.
+    static func sanitised(_ name: String) -> String {
+        String(name.unicodeScalars.filter { !"<>:\"/\\|?*".unicodeScalars.contains($0) && $0.value > 0x1F }.map(Character.init))
     }
 
     static func largestMedia(in folder: URL) -> URL? {
