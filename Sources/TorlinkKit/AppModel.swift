@@ -301,6 +301,21 @@ public final class AppModel {
         await task.value
     }
 
+    /// Settings' Revert to Built-In: delete every installed update and run the bundled engine.
+    /// The update offer may come back; it is only ever an offer.
+    public func revertToBuiltIn() async {
+        guard activeEngine?.origin == .update, updatePhase != .running else { return }
+        let store = EngineStore(root: environment.engineUpdates)
+        store.installed().forEach { store.remove($0.version) }
+        await locateTools()
+    }
+
+    /// THIRD_PARTY_NOTICES.txt in the bundle, when there is one.
+    public var acknowledgements: URL? {
+        environment.licenses.map { $0.appendingPathComponent("THIRD_PARTY_NOTICES.txt") }
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    }
+
     /// Stops npm; nothing is changed.
     public func cancelUpdate() { updateTask?.cancel() }
 

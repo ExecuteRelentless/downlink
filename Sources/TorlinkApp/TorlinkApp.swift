@@ -13,7 +13,7 @@ struct TorlinkApp: App {
                 .modifier(ReopenHook(delegate: delegate))
                 .background(WindowAccessor { [delegate] in delegate.adoptMainWindow($0) })
                 .frame(minWidth: 520, minHeight: 320)
-                .task { await delegate.model.locateTools() }
+                .task { if InstallCheck.proceed() { await delegate.model.locateTools() } }
         }
         .defaultSize(width: 640, height: 480)
         .windowToolbarStyle(.unified)

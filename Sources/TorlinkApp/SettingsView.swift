@@ -53,6 +53,7 @@ struct SettingsView: View {
                 @Bindable var model = model
                 Toggle("Show transfer speeds on the Dock icon", isOn: $model.dockBadge)
             }
+            EngineSection()
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -71,5 +72,67 @@ struct SettingsView: View {
     private var caption: String {
         DestinationText.settingsCaption(place, connected: connected, dir: model.downloadDir,
                                         fallback: model.environment.defaultDownloadDir, home: model.environment.home)
+    }
+}
+
+/// Which torlink runs, a manual update check, the way back to the built-in engine, and the
+/// licences of everything bundled.
+private struct EngineSection: View {
+    @Environment(\.appModel) private var model
+    @State private var checking = false
+    @State private var checked = false
+
+    private var tools: Tools? { if case .ready(let tools) = model.toolPhase { tools } else { nil } }
+    private var updated: Bool { model.activeEngine?.origin == .update }
+
+    var body: some View {
+        Section {
+            LabeledContent("Download engine") {
+                Text(versionLine).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            HStack(spacing: 8) {
+                Button(checking ? "Checking…" : "Check Now") {
+                    checking = true
+                    Task {
+                        await model.checkForUpdate(force: true)
+                        checking = false
+                        checked = true
+                    }
+                }
+                .disabled(checking || tools == nil || model.environment.developerOverride)
+                if updated {
+                    Button("Revert to Built-In") { Task { await model.revertToBuiltIn() } }
+                        .disabled(model.updatePhase == .running)
+                        .help("Delete the downloaded torlink and use the one that came with the app")
+                }
+                Spacer()
+                if let notices = model.acknowledgements {
+                    Button("Acknowledgements") { NSWorkspace.shared.open(notices) }
+                        .help("Licences of Node.js, npm and every package torlink uses")
+                }
+            }
+            if let caption {
+                Text(caption)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// "torlink 1.12.0 (updated) · Node 24.22.3".
+    private var versionLine: String {
+        guard let tools else { return "Not running" }
+        let origin = model.environment.developerOverride ? " (developer)" : updated ? " (updated)" : ""
+        return "torlink \(tools.torlnkVersion)\(origin) · Node \(tools.nodeVersion)"
+    }
+
+    private var caption: String? {
+        if model.environment.developerOverride { return "TORLINK_MAC_ENGINE is set, so updates are off." }
+        guard checked, !checking else { return nil }
+        if let offer = model.availableUpdate {
+            return "torlink \(offer) is available. Use the button in the toolbar to update."
+        }
+        return "No newer torlink was found."
     }
 }
