@@ -34,4 +34,23 @@ struct TorlinkAPITests {
 
         #expect(await engine.stop() == .exited(code: 0))
     }
+
+    @Test(.timeLimit(.minutes(1)))
+    func seedTimeRequests() async throws {
+        let sandbox = try await EngineSandbox.make()
+        let engine = sandbox.engine()
+        let api = TorlinkAPI(endpoint: try await engine.start())
+
+        await #expect(throws: APIError.badRequest("invalid seedTime")) {
+            try await api.setSeedTime(id: "0000000000000000000000000000000000000000", .after("whenever"))
+        }
+        // A good value reaches the queue, which knows no such torrent.
+        await #expect(throws: APIError.notFound("no such torrent")) {
+            try await api.setSeedTime(id: "0000000000000000000000000000000000000000", .never)
+        }
+        await #expect(throws: APIError.notFound("no such torrent")) {
+            try await api.setSeedTime(id: "0000000000000000000000000000000000000000", .clear)
+        }
+        #expect(await engine.stop() == .exited(code: 0))
+    }
 }

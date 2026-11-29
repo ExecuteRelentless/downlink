@@ -252,6 +252,50 @@ public final class AppModel {
         }
     }
 
+    // MARK: Sharing
+
+    public func stopSharing(_ id: String) { control(id, .stopSeed) }
+
+    /// Manual share of a finished item: clear any "1s" limit first (seedTime 0 = never stop),
+    /// or the seed reaper would stop it again within 30 s.
+    public func share(_ id: String) {
+        guard let api else { return }
+        Task {
+            do {
+                try await api.setSeedTime(id: id, .never)
+                try await api.control(id: id, action: .startSeed)
+            } catch {
+                notice = Self.describe(error)
+            }
+            refreshSoon()
+        }
+    }
+
+    public func stopAllSharing() {
+        for row in finished where row.isSharing { stopSharing(row.id) }
+    }
+
+    /// Off: every add carries seedTime "1s" and in-flight downloads get it too, so each stops
+    /// sharing within about 30 s of finishing. On: in-flight downloads have the limit cleared.
+    public func setKeepSharing(_ keep: Bool) {
+        settings.keepSharing = keep
+        guard let api else { return }
+        let ids = downloads.map(\.id)
+        Task {
+            for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after("1s")) }
+            refreshSoon()
+        }
+    }
+
+    /// Where a finished item's data is, or `.missing`.
+    public func locate(_ row: FinishedRow) -> FinishedItem {
+        FinishedItemLocator.resolve(dir: row.dir ?? settings.downloadDir.path, name: row.name)
+    }
+
+    public func exists(_ row: FinishedRow) -> Bool {
+        FinishedItemLocator.path(dir: row.dir ?? settings.downloadDir.path, name: row.name) != nil
+    }
+
     static func describe(_ error: Error) -> String {
         switch error {
         case APIError.badRequest(let message): message.prefix(1).uppercased() + message.dropFirst()

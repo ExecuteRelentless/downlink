@@ -14,5 +14,11 @@ struct TorlinkApp: App {
                 .task { await delegate.model.locateTools() }
         }
         .windowToolbarStyle(.unified)
+
+        Settings {
+            SettingsView()
+                .environment(delegate.model)
+                .tint(.torlink)
+        }
     }
 }

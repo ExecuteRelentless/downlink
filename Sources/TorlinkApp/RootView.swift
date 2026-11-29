@@ -2,7 +2,7 @@ import SwiftUI
 import TorlinkKit
 
 enum Pane: Hashable {
-    case search, downloads
+    case search, downloads, finished
 }
 
 struct RootView: View {
@@ -30,15 +30,22 @@ struct RootView: View {
                 Label("Search", systemImage: "magnifyingglass").tag(Pane.search)
                 Label("Downloads", systemImage: "arrow.down.circle").tag(Pane.downloads)
                     .badge(model.downloads.count)
+                Label("Finished", systemImage: "checkmark.circle").tag(Pane.finished)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
         } detail: {
             switch pane ?? .search {
             case .search: SearchView()
             case .downloads: DownloadsView()
+            case .finished: FinishedView()
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { NoticeBar() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                NoticeBar()
+                FooterBar()
+            }
+        }
     }
 }
 
