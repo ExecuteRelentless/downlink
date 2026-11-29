@@ -67,8 +67,11 @@ final class MainWindowState {
         panel.title = "Open Torrent File"
         panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
         panel.allowsMultipleSelection = true
+        let choice = DestinationChoice()
+        panel.accessoryView = NSHostingView(rootView: DestinationAccessory(choice: choice))
+        panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK else { return }
-        panel.urls.forEach(model.addTorrentFile)
+        for url in panel.urls { model.addTorrentFile(url, to: choice.destination) }
     }
 
     // MARK: Removing

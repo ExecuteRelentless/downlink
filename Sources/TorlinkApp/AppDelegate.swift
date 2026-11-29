@@ -59,8 +59,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if badge.set(down: badgeDown, up: badgeUp) { tile.display() }
     }
 
+    /// Shows the model's drive alerts, from whichever window asked, and hands back the button.
+    private func observeAlerts() {
+        withObservationTracking { _ = model.alert } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.presentAlert()
+                self?.observeAlerts()
+            }
+        }
+    }
+
+    private var presentedAlert: UUID?
+
+    /// Loops so an alert that replaced this one while it was up is shown next.
+    private func presentAlert() {
+        while let request = model.alert, request.id != presentedAlert {
+            presentedAlert = request.id
+            let alert = NSAlert()
+            alert.messageText = request.title
+            alert.informativeText = request.message
+            for button in request.buttons { alert.addButton(withTitle: button.rawValue) }
+            if let cancel = request.buttons.firstIndex(of: .cancel), request.buttons.count > 1 {
+                alert.buttons[cancel].keyEquivalent = "\u{1b}"
+            }
+            let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            let button = request.buttons.indices.contains(index) ? request.buttons[index] : .cancel
+            guard model.alert?.id == request.id else { continue }
+            if button == .openPrivacy { NSWorkspace.shared.open(DrivePrompts.privacySettingsURL) }
+            model.answer(button)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         observeBadge()
+        observeAlerts()
         // Poll slower while no window can be seen (minimised, hidden, covered).
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main

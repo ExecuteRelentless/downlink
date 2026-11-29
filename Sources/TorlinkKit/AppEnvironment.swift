@@ -17,6 +17,10 @@ public struct AppEnvironment: Sendable {
 
     public var engineStateDir: URL { stateRoot.appendingPathComponent("engine", isDirectory: true) }
     public var pidFile: URL { stateRoot.appendingPathComponent("engine.pid") }
+    /// Where online-drive downloads are written before they move to the chosen folder.
+    public var stagingDir: URL { stateRoot.appendingPathComponent("Staging", isDirectory: true) }
+    /// The app's own record of each item's destination (`DestinationLedger`).
+    public var ledgerFile: URL { stateRoot.appendingPathComponent("destinations.json") }
 
     /// The real app. The state folder is named after the bundle id, never "torlink": the CLI
     /// already owns ~/Library/Application Support/torlink and APFS is case-insensitive.

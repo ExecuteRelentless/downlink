@@ -213,12 +213,21 @@ private struct DownloadButton: View {
         if model.isKnown(result.id) {
             Label("Added", systemImage: "checkmark")
                 .foregroundStyle(.secondary)
+                .help(model.placeName(result.id).map { "Downloading to \($0)" } ?? "In your list")
                 .accessibilityLabel("\(result.name) is in your list")
         } else {
-            Button("Download") { model.download(result) }
-                .controlSize(.small)
-                .disabled(model.enginePhase != .running)
-                .accessibilityLabel("Download \(result.name)")
+            // A click downloads to the default folder; the arrow offers the other places.
+            Menu("Download") {
+                DestinationMenuItems { model.download(result, to: $0) }
+            } primaryAction: {
+                model.download(result)
+            }
+            .menuStyle(.button)
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(model.enginePhase != .running)
+            .accessibilityLabel("Download \(result.name)")
+            .accessibilityHint("Downloads to your downloads folder. Open the menu to choose another place.")
         }
     }
 }

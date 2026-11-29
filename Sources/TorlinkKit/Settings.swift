@@ -15,6 +15,18 @@ public struct Settings {
         nonmutating set { defaults.set(newValue.path, forKey: "downloadDir") }
     }
 
+    /// Up to five folders chosen for single downloads, newest first; never the default.
+    public var recentDestinations: [URL] {
+        get { (defaults.stringArray(forKey: "recentDestinations") ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) } }
+        nonmutating set { defaults.set(newValue.map(\.path), forKey: "recentDestinations") }
+    }
+
+    /// The engine's last `--to`, kept until an add needs another folder.
+    public var lastEngineDir: URL? {
+        get { defaults.string(forKey: "lastEngineDir").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+        nonmutating set { defaults.set(newValue?.path, forKey: "lastEngineDir") }
+    }
+
     /// Owner decision: off by default, so a finished download stops sharing.
     public var keepSharing: Bool {
         get { defaults.bool(forKey: "keepSharing") }

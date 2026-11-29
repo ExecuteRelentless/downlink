@@ -51,7 +51,7 @@ struct MainView: View {
         }
         .dropDestination(for: URL.self) { urls, _ in
             let torrents = urls.filter { $0.pathExtension.lowercased() == "torrent" }
-            torrents.forEach(model.addTorrentFile)
+            torrents.forEach { model.addTorrentFile($0) }
             return !torrents.isEmpty
         } isTargeted: { dropTargeted = $0 }
         .overlay {

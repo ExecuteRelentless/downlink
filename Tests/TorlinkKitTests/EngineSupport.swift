@@ -41,11 +41,11 @@ struct EngineSandbox {
     var downloads: URL { dir.path("downloads") }
     var pidFile: URL { dir.path("state/engine.pid") }
 
-    func config() -> EngineConfig {
+    func config(downloadDir: URL? = nil) -> EngineConfig {
         EngineConfig(
             torlnk: tools.torlnk,
             environment: tools.childEnvironment(home: FileManager.default.homeDirectoryForCurrentUser, stateDir: stateDir),
-            downloadDir: downloads,
+            downloadDir: downloadDir ?? downloads,
             pidFile: pidFile)
     }
 

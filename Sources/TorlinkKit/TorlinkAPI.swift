@@ -21,6 +21,24 @@ public enum AddOutcome: String, Sendable, Equatable {
     case added, duplicate
 }
 
+/// What `/add` said: added or already there, and for a .torrent the info hash serve read.
+public struct AddResult: Equatable, Sendable {
+    public var outcome: AddOutcome
+    /// Lowercase.
+    public var infoHash: String?
+
+    public init(outcome: AddOutcome, infoHash: String?) {
+        (self.outcome, self.infoHash) = (outcome, infoHash)
+    }
+
+    public static func decode(_ data: Data) -> AddResult {
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return AddResult(
+            outcome: (object?["outcome"] as? String).flatMap(AddOutcome.init(rawValue:)) ?? .added,
+            infoHash: (object?["infoHash"] as? String)?.lowercased())
+    }
+}
+
 public enum ControlAction: String, Sendable {
     case pause, resume, remove, delete
     case startSeed = "start-seed"
@@ -81,21 +99,20 @@ public struct TorlinkAPI: Sendable {
 
     /// `seedTime` is a duration ("1s") for this torrent's own seed limit, or nil to inherit.
     @discardableResult
-    public func add(magnet: String, seedTime: String?) async throws -> AddOutcome {
+    public func add(magnet: String, seedTime: String?) async throws -> AddResult {
         try await add(["magnet": magnet], seedTime: seedTime)
     }
 
     /// Posts the .torrent's bytes as base64; serve never reads local paths from a caller.
     @discardableResult
-    public func add(torrent: Data, seedTime: String?) async throws -> AddOutcome {
+    public func add(torrent: Data, seedTime: String?) async throws -> AddResult {
         try await add(["torrent": torrent.base64EncodedString()], seedTime: seedTime)
     }
 
-    private func add(_ body: [String: Any], seedTime: String?) async throws -> AddOutcome {
+    private func add(_ body: [String: Any], seedTime: String?) async throws -> AddResult {
         var body = body
         if let seedTime { body["seedTime"] = seedTime }
-        let object = try JSONSerialization.jsonObject(with: try await send("POST", "/add", json: body)) as? [String: Any]
-        return (object?["outcome"] as? String).flatMap(AddOutcome.init(rawValue:)) ?? .added
+        return AddResult.decode(try await send("POST", "/add", json: body))
     }
 
     public func control(id: String, action: ControlAction) async throws {

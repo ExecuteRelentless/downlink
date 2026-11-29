@@ -39,6 +39,17 @@ public final class AppModel {
     public private(set) var toolPhase: ToolPhase = .locating
     /// Where new downloads go (Settings). Observable, unlike `settings`.
     public private(set) var downloadDir: URL
+    /// The running engine's `--to`. It stays put until an add needs another folder.
+    public private(set) var engineDir: URL
+    /// Folders chosen for single downloads, newest first.
+    public private(set) var recentDestinations: [URL]
+    /// What each known folder is (drive, kind, free space), keyed by path; filled off the
+    /// main actor by `inspectPlaces()`.
+    public private(set) var places: [String: DestinationInfo] = [:]
+    /// Mount paths of the volumes macOS has mounted, refreshed with `places`.
+    public private(set) var mountedPaths: [String] = []
+    /// A refusal or question about a destination; answer with `answer(_:)`.
+    public private(set) var alert: DriveAlert?
     public private(set) var enginePhase: EnginePhase = .stopped
     /// torlink restored everything paused after a crashed start.
     public var showRecoveredBanner = false
@@ -88,6 +99,12 @@ public final class AppModel {
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
     @ObservationIgnored private var previousUploaded: [String: Int64] = [:]
     @ObservationIgnored private var knownSizes: [String: Int64] = [:]
+    @ObservationIgnored var ledger: DestinationLedger
+    /// The add funnel's tail: each add waits for the one before it.
+    @ObservationIgnored private var addChain: Task<Void, Never>?
+    @ObservationIgnored private var alertReply: CheckedContinuation<DriveAlertButton, Never>?
+    /// Swapped in tests; the real one asks macOS.
+    @ObservationIgnored public var mountedVolumes: @Sendable () -> [String] = Volumes.mountedPaths
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         let settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
@@ -95,7 +112,10 @@ public final class AppModel {
         self.settings = settings
         self.stateReader = StateFileReader(stateDir: environment.engineStateDir)
         self.downloadDir = settings.downloadDir
+        self.engineDir = settings.lastEngineDir ?? settings.downloadDir
+        self.recentDestinations = settings.recentDestinations
         self.dockBadge = settings.dockBadge
+        self.ledger = DestinationLedger.load(from: environment.ledgerFile)
     }
 
     // MARK: Tools
@@ -168,10 +188,12 @@ public final class AppModel {
         await stopEngine()
         guard generation == engineGeneration else { return }
         enginePhase = .starting
+        await prepareSpawn()
+        guard generation == engineGeneration else { return }
         let engine = EngineProcess(config: EngineConfig(
             torlnk: tools.torlnk,
             environment: childEnvironment(tools),
-            downloadDir: downloadDir,
+            downloadDir: engineDir,
             pidFile: environment.pidFile))
         self.engine = engine
         engineEvents = Task { [weak self] in
@@ -208,13 +230,30 @@ public final class AppModel {
         }
     }
 
-    /// Settings' folder: new downloads go there. Restarts the engine; items already in the
-    /// list keep the folder they were added with.
+    /// Before every spawn: pick `--to` so the engine never starts on a drive that is gone.
+    private func prepareSpawn() async {
+        let mounted = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
+        mountedPaths = mounted
+        let choice = EngineDirResolver.resolve(
+            last: settings.lastEngineDir, default: downloadDir, fallback: environment.defaultDownloadDir, mounted: mounted)
+        engineDir = choice.dir
+        if choice.defaultUnavailable { notice = defaultUnavailableNotice }
+    }
+
+    private var defaultUnavailableNotice: String {
+        let drive = DestinationText.driveName(ofPath: downloadDir.path).map(DestinationText.quoted) ?? "The downloads folder's drive"
+        return "\(drive) isn't connected. New downloads go to \(DestinationText.homeRelative(environment.defaultDownloadDir.path, home: environment.home)) until it's back."
+    }
+
+    /// Settings' folder: new downloads go there. The engine moves to it on the next add;
+    /// items already in the list keep the folder they were added with.
     public func setDownloadDir(_ url: URL) async {
         guard url != downloadDir else { return }
         settings.downloadDir = url
         downloadDir = url
-        await restartEngine()
+        recentDestinations.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
+        settings.recentDestinations = recentDestinations
+        await inspectPlaces()
     }
 
     /// The Restart button: a fresh start that may auto-restart once again.
@@ -290,20 +329,20 @@ public final class AppModel {
         return pendingIds.contains(id) || downloads.contains { $0.id == id } || finished.contains { $0.id == id }
     }
 
-    /// A magnet link or info hash typed, pasted or dropped.
-    public func addMagnet(_ text: String) {
+    /// A magnet link or info hash typed, pasted or dropped. `destination` nil is the default.
+    public func addMagnet(_ text: String, to destination: URL? = nil) {
         let magnet = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let id = MagnetInput.infoHash(from: magnet) else {
             notice = "That isn't a magnet link or info hash."
             return
         }
-        add(id: id) { api, seedTime in try await api.add(magnet: magnet, seedTime: seedTime) }
+        add(.magnet(magnet, id: id), to: destination)
     }
 
     /// serve caps a request body at 1 MB and base64 adds a third, so 700 KB is the limit.
     public static let maxTorrentFileBytes = 700 * 1024
 
-    public func addTorrentFile(_ url: URL) {
+    public func addTorrentFile(_ url: URL, to destination: URL? = nil) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard size <= Self.maxTorrentFileBytes else {
             notice = "\(url.lastPathComponent) is too large to add (over 700 KB)."
@@ -313,7 +352,7 @@ public final class AppModel {
             notice = "Couldn't read \(url.lastPathComponent)."
             return
         }
-        add(id: nil) { api, seedTime in try await api.add(torrent: data, seedTime: seedTime) }
+        add(.torrent(data), to: destination)
     }
 
     /// The seed limit every add carries, unless the user keeps sharing.
@@ -328,57 +367,198 @@ public final class AppModel {
         }
     }
 
-    public func download(_ result: SearchResult) {
-        if result.sizeBytes > 0 { knownSizes[result.id] = result.sizeBytes }
-        add(id: result.id) { api, seedTime in try await api.add(magnet: result.magnet, seedTime: seedTime) }
+    public func download(_ result: SearchResult, to destination: URL? = nil) {
+        if result.sizeBytes > 0 { knownSizes[result.id.lowercased()] = result.sizeBytes }
+        add(.magnet(result.magnet, id: result.id), to: destination)
     }
 
-    /// Adds `perform`'s torrent, marking `id` (when known up front) as added straight away.
-    func add(id: String?, _ send: @escaping @Sendable (TorlinkAPI, String?) async throws -> AddOutcome) {
+    // MARK: The add funnel
+
+    public enum AddSource: Sendable {
+        case magnet(String, id: String)
+        case torrent(Data)
+
+        var id: String? { if case .magnet(_, let id) = self { id.lowercased() } else { nil } }
+    }
+
+    /// Every add, Retry included, goes through here, one at a time.
+    public func add(_ source: AddSource, to destination: URL?) {
         guard api != nil else { notice = "The download engine isn't running."; return }
-        if let id { pendingIds.insert(id) }
-        let seedTime = addSeedTime
-        perform { [weak self] api in
-            do {
-                if try await send(api, seedTime) == .duplicate { self?.notice = "Already in your list" }
-            } catch {
-                if let id { self?.pendingIds.remove(id) }
-                throw error
+        if let id = source.id { pendingIds.insert(id) }
+        _ = enqueueAdd(source, to: destination)
+    }
+
+    private func enqueueAdd(_ source: AddSource, to destination: URL?) -> Task<Void, Never> {
+        let previous = addChain
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.runAdd(source, to: destination)
+        }
+        addChain = task
+        return task
+    }
+
+    /// Inspect, check, plan, probe, move the engine if needed, add, record.
+    private func runAdd(_ source: AddSource, to destination: URL?) async {
+        defer { refreshSoon() }
+        func drop() { if let id = source.id { pendingIds.remove(id) } }
+        let explicit = destination != nil
+        var target = (destination ?? downloadDir).standardizedFileURL
+        let mounted = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
+        mountedPaths = mounted
+        if !explicit, !EngineDirResolver.isReachable(target.path, mounted: mounted) {
+            target = environment.defaultDownloadDir
+            if let drive = DestinationText.driveName(ofPath: downloadDir.path) {
+                notice = "\(DestinationText.quoted(drive)) isn't connected, so this download went to \(DestinationText.homeRelative(target.path, home: environment.home))."
             }
         }
+        let info = await inspect(target)
+        if info.isOnlineRoot {
+            _ = await ask(DriveAlert(title: "Choose a folder inside one of your online drives.", message: "\(AppInfo.name) can't download into CloudStorage itself.", buttons: [.ok]))
+            return drop()
+        }
+
+        let engineTarget = target
+        let staged = info.isStaged
+        switch await Task.detached(operation: { [target] in WriteProbe.check(target, cloud: staged) }).value {
+        case .ok: break
+        case .blocked:
+            _ = await ask(DrivePrompts.blockedAlert(appName: AppInfo.name))
+            return drop()
+        case .failed(let message):
+            _ = await ask(DriveAlert(title: "Couldn't use this folder.", message: message, buttons: [.ok]))
+            return drop()
+        }
+
+        guard await ensureEngineDir(engineTarget), let api else {
+            notice = "The download engine isn't running."
+            return drop()
+        }
+        let seedTime = addSeedTime
+        do {
+            let result: AddResult = switch source {
+            case .magnet(let magnet, _): try await api.add(magnet: magnet, seedTime: seedTime)
+            case .torrent(let data): try await api.add(torrent: data, seedTime: seedTime)
+            }
+            if result.outcome == .duplicate {
+                notice = "Already in your list"
+            } else if let id = source.id ?? result.infoHash {
+                ledger[id] = LedgerEntry(
+                    requestedDir: target.path, engineDir: engineTarget.path, kind: info.kind,
+                    driveName: info.driveName, volume: info.volume)
+                saveLedger()
+            }
+            if explicit { noteRecent(target) }
+        } catch {
+            drop()
+            notice = Self.describe(error)
+        }
+    }
+
+    /// Restarts the engine with `--to dir` when it uses another folder. Restarts re-check
+    /// in-flight data, so this only happens when an add needs it.
+    private func ensureEngineDir(_ dir: URL) async -> Bool {
+        if engineDir.standardizedFileURL == dir.standardizedFileURL, api != nil { return true }
+        guard case .ready(let tools) = toolPhase else { return false }
+        settings.lastEngineDir = dir
+        await startEngine(tools)
+        return api != nil
+    }
+
+    /// Reads the folder's volume off the main actor (a hung share must not freeze the UI).
+    @discardableResult
+    public func inspect(_ url: URL) async -> DestinationInfo {
+        let home = environment.home
+        let info = await Task.detached { DestinationClassifier.classify(path: url.path, home: home, facts: VolumeFacts.read(url)) }.value
+        places[url.standardizedFileURL.path] = info
+        return info
+    }
+
+    /// Refreshes `places` for the default folder and the recents, and `mountedPaths`.
+    public func inspectPlaces() async {
+        mountedPaths = await Task.detached { [mountedVolumes] in mountedVolumes() }.value
+        for url in [downloadDir] + recentDestinations where isConnected(url) { _ = await inspect(url) }
+    }
+
+    /// The drive holding `url` is mounted.
+    public func isConnected(_ url: URL) -> Bool {
+        EngineDirResolver.isReachable(url.standardizedFileURL.path, mounted: mountedPaths)
+    }
+
+    public func place(_ url: URL) -> DestinationInfo? { places[url.standardizedFileURL.path] }
+
+    private func noteRecent(_ url: URL) {
+        let url = url.standardizedFileURL
+        guard url != downloadDir.standardizedFileURL else { return }
+        recentDestinations = Array(([url] + recentDestinations.filter { $0.standardizedFileURL != url }).prefix(5))
+        settings.recentDestinations = recentDestinations
+    }
+
+    public func clearRecentDestinations() {
+        recentDestinations = []
+        settings.recentDestinations = []
+    }
+
+    /// Shows `alert` and waits for the button. One at a time: the funnel is serial.
+    func ask(_ alert: DriveAlert) async -> DriveAlertButton {
+        alertReply?.resume(returning: .cancel)
+        return await withCheckedContinuation { continuation in
+            alertReply = continuation
+            self.alert = alert
+        }
+    }
+
+    public func answer(_ button: DriveAlertButton) {
+        alert = nil
+        let reply = alertReply
+        alertReply = nil
+        reply?.resume(returning: button)
+    }
+
+    func saveLedger() {
+        try? ledger.save(to: environment.ledgerFile)
+    }
+
+    /// "Movies on “Elements”" for an item added somewhere other than the default folder.
+    public func placeName(_ id: String) -> String? {
+        guard let entry = ledger[id], entry.requestedDir != downloadDir.standardizedFileURL.path else { return nil }
+        let url = URL(fileURLWithPath: entry.requestedDir, isDirectory: true)
+        return place(url).map(DestinationText.label) ?? url.lastPathComponent
+    }
+
+    /// Where the ledger says this item was asked to go, for Retry.
+    func requestedDir(_ id: String) -> URL? {
+        ledger[id].map { URL(fileURLWithPath: $0.requestedDir, isDirectory: true) }
     }
 
     public func pause(_ id: String) { control(id, .pause) }
     public func resume(_ id: String) { control(id, .resume) }
     /// Forget the download; partial files stay on disk.
-    public func remove(_ id: String) { control(id, .remove) }
+    public func remove(_ id: String) { apply(.remove, to: [id]) }
     /// Forget it and delete its files.
-    public func deleteFiles(_ id: String) { control(id, .delete) }
-
-    /// torlink has no retry action and re-adding a failed id is a duplicate, so retry is
-    /// remove followed by add with the magnet from queue.json.
-    public func retry(_ row: DownloadRow) {
-        guard let magnet = row.magnet else { return }
-        let seedTime = addSeedTime
-        perform { api in
-            try await api.control(id: row.id, action: .remove)
-            try await api.add(magnet: magnet, seedTime: seedTime)
-        }
-    }
+    public func deleteFiles(_ id: String) { apply(.delete, to: [id]) }
 
     /// Runs `action` over the transfers with these ids as one request batch. A failing call
     /// doesn't stop the rest (Pause All with one gone item still pauses the others).
     public func apply(_ action: TransferAction, to ids: Set<String>) {
-        let calls = TransferActions.plan(action, rows: transfers(ids), keepSharing: settings.keepSharing)
+        let rows = transfers(ids)
+        let calls = TransferActions.plan(action, rows: rows, keepSharing: settings.keepSharing)
         guard !calls.isEmpty else { return }
-        perform { api in
+        // Retry re-adds through the funnel, to the folder the item was asked to go to.
+        let retryDirs = Dictionary(rows.compactMap { row in row.magnet.map { ($0, requestedDir(row.id)) } }, uniquingKeysWith: { a, _ in a })
+        perform { [weak self] api in
             var firstError: Error?
             for call in calls {
                 do {
                     switch call {
-                    case .control(let id, let action): try await api.control(id: id, action: action)
+                    case .control(let id, let action):
+                        try await api.control(id: id, action: action)
+                        if action == .remove || action == .delete { self?.forget(id) }
                     case .setSeedTime(let id, let limit): try await api.setSeedTime(id: id, limit)
-                    case .add(let magnet, let seedTime): try await api.add(magnet: magnet, seedTime: seedTime)
+                    case .add(let magnet, _):
+                        guard let self, let id = MagnetInput.infoHash(from: magnet) else { continue }
+                        self.pendingIds.insert(id)
+                        await self.enqueueAdd(.magnet(magnet, id: id), to: retryDirs[magnet] ?? nil).value
                     }
                 } catch {
                     firstError = firstError ?? error
@@ -396,6 +576,13 @@ public final class AppModel {
     /// The transfers with these ids, in queue order.
     public func transfers(_ ids: Set<String>) -> [TransferRow] {
         transfers.filter { ids.contains($0.id) }
+    }
+
+    /// The app's own Remove and Delete are the only things that drop a ledger entry.
+    private func forget(_ id: String) {
+        guard ledger[id] != nil else { return }
+        ledger[id] = nil
+        saveLedger()
     }
 
     func control(_ id: String, _ action: ControlAction) {

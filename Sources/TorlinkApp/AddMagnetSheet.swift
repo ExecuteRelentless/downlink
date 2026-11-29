@@ -6,6 +6,7 @@ struct AddMagnetSheet: View {
     @Environment(\.appModel) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
+    @State private var destination: URL?
 
     init(prefill: String) {
         _text = State(initialValue: prefill)
@@ -27,12 +28,16 @@ struct AddMagnetSheet: View {
                 .font(.callout)
                 .foregroundStyle(valid || text.isEmpty ? Color.secondary : Color.orange)
                 .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Download to:")
+                DestinationPicker(destination: $destination)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Add") {
-                    model.addMagnet(text)
+                    model.addMagnet(text, to: destination)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
