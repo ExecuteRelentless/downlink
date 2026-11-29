@@ -7,6 +7,7 @@ struct TransferCommands: Commands {
     let model: AppModel
     let ui: MainWindowState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @AppStorage("compactRows") private var compact = false
     @AppStorage("showStatusBar") private var showStatusBar = true
     @AppStorage("showFilterBar") private var showFilterBar = true
@@ -82,6 +83,8 @@ struct TransferCommands: Commands {
                 Toggle("Reverse Order", isOn: $sortReversed)
             }
             Divider()
+            Button(ui.inspectorOpen ? "Hide Inspector" : "Show Inspector") { ui.toggleInspector(openWindow, dismissWindow) }
+                .keyboardShortcut("i", modifiers: [.command, .option])
             Button(showStatusBar ? "Hide Status Bar" : "Show Status Bar") { showStatusBar.toggle() }
                 .keyboardShortcut("b")
             Button(showFilterBar ? "Hide Filter Bar" : "Show Filter Bar") { showFilterBar.toggle() }
@@ -142,6 +145,8 @@ struct TransferContextMenu: View {
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }
             Button("Open Magnet Link…") { ui.openMagnetSheet() }
             Button("Find Torrents…") { openWindow(id: "search") }
+            Divider()
+            Button("Show Inspector") { openWindow(id: "inspector") }
         } else {
             let rows = model.transfers.filter { ids.contains($0.id) }
             ForEach([TransferAction.pause, .resume, .retry, .share, .stopSharing].filter { model.can($0, ids) }, id: \.self) { action in
@@ -159,6 +164,11 @@ struct TransferContextMenu: View {
             Divider()
             Button("Remove From List") { ui.requestRemoval(of: ids, deleteFiles: false, model) }
             Button("Remove and Delete Files…") { ui.requestRemoval(of: ids, deleteFiles: true, model) }
+            Divider()
+            Button("Show Inspector") {
+                if !ids.isSubset(of: ui.selection) { ui.selection = ids }
+                openWindow(id: "inspector")
+            }
         }
     }
 }

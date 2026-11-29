@@ -43,6 +43,12 @@ final class MainWindowState {
         model.transfers.filter { selection.contains($0.id) }
     }
 
+    // MARK: Inspector
+
+    func toggleInspector(_ open: OpenWindowAction, _ dismiss: DismissWindowAction) {
+        if inspectorOpen { dismiss(id: "inspector") } else { open(id: "inspector") }
+    }
+
     // MARK: Adding
 
     func openMagnetSheet() {

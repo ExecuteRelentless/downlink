@@ -26,6 +26,14 @@ struct TorlinkApp: App {
         }
         .defaultSize(width: 860, height: 560)
 
+        UtilityWindow("Transfer Inspector", id: "inspector") {
+            InspectorView()
+                .modifier(SceneRoot(model: delegate.model, ui: ui))
+        }
+        // The View menu's own Show/Hide Inspector item (⌥⌘I) toggles it instead.
+        .commandsRemoved()
+        .windowResizability(.contentSize)
+
         Settings {
             SettingsView()
                 .modifier(SceneRoot(model: delegate.model, ui: ui))

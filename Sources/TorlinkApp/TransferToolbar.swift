@@ -7,6 +7,7 @@ struct TransferToolbar: ToolbarContent {
     let model: AppModel
     let ui: MainWindowState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     private var running: Bool { model.enginePhase == .running }
     private var all: Set<String> { Set(model.transfers.map(\.id)) }
@@ -82,6 +83,12 @@ struct TransferToolbar: ToolbarContent {
             }
             .help("Quick Look the selected item")
             .disabled(ui.selection.isEmpty)
+        }
+        ToolbarItem(placement: .automatic) {
+            Button { ui.toggleInspector(openWindow, dismissWindow) } label: {
+                Label("Inspector", systemImage: "info.circle")
+            }
+            .help(ui.inspectorOpen ? "Hide the Transfer Inspector" : "Show the Transfer Inspector")
         }
     }
 }

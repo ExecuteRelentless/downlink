@@ -62,6 +62,8 @@ struct TransferListView: View {
         let rows = model.transfers.filter { ids.contains($0.id) }
         if rows.count == 1, MainWindowState.isOpenable(rows[0]) {
             ui.open(rows[0], model)
+        } else if !rows.isEmpty {
+            openWindow(id: "inspector")
         }
     }
 
