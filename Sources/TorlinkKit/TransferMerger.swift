@@ -12,6 +12,15 @@ public struct DownloadRow: Identifiable, Equatable, Sendable {
     public var eta: Double?
     public var error: String?
     public var magnet: String?
+    /// The folder it downloads into (queue.json).
+    public var dir: String?
+    public var addedAt: Date?
+
+    public init(id: String, name: String, status: DownloadStatus, progress: Int, totalBytes: Int64?, speed: Double,
+                peers: Int, eta: Double?, error: String?, magnet: String?, dir: String? = nil, addedAt: Date? = nil) {
+        (self.id, self.name, self.status, self.progress, self.totalBytes, self.speed) = (id, name, status, progress, totalBytes, speed)
+        (self.peers, self.eta, self.error, self.magnet, self.dir, self.addedAt) = (peers, eta, error, magnet, dir, addedAt)
+    }
 
     public var fraction: Double { Double(progress) / 100 }
     public var isActive: Bool { status.isActive }
@@ -55,6 +64,10 @@ public struct FinishedRow: Identifiable, Equatable, Sendable {
     public var completedAt: Date?
     public var magnet: String?
     public var sharing: Sharing
+
+    public init(id: String, name: String, sizeBytes: Int64?, dir: String?, completedAt: Date?, magnet: String?, sharing: Sharing) {
+        (self.id, self.name, self.sizeBytes, self.dir, self.completedAt, self.magnet, self.sharing) = (id, name, sizeBytes, dir, completedAt, magnet, sharing)
+    }
 
     public var isSharing: Bool { if case .sharing = sharing { true } else { false } }
 }
@@ -104,7 +117,8 @@ public enum TransferMerger {
             }
             return DownloadRow(
                 id: dto.id, name: dto.name, status: dto.status, progress: dto.progress, totalBytes: total,
-                speed: dto.speed, peers: dto.peers, eta: eta, error: saved?.error, magnet: saved?.magnet)
+                speed: dto.speed, peers: dto.peers, eta: eta, error: saved?.error, magnet: saved?.magnet,
+                dir: saved?.dir, addedAt: saved?.addedAt.map { Date(timeIntervalSince1970: $0 / 1000) })
         }
 
         let seeds = Dictionary(input.snapshot.seeds.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -112,7 +126,18 @@ public enum TransferMerger {
         var uploaded: [String: Int64] = [:]
         var sharingCount = 0
         var uploadRate = 0.0
-        let finished = input.history.filter { !inFlight.contains($0.id) }.map { item in
+        // A download that just became a seed can show up a poll before history.json is
+        // rewritten; it is listed first, where history puts its newest entry. The stale
+        // queue.json entry, if still there, supplies what the seed doesn't report.
+        let inHistory = Set(input.history.map(\.id))
+        let fresh = input.snapshot.seeds.filter { !inHistory.contains($0.id) && !inFlight.contains($0.id) }.map { seed in
+            let saved = queue[seed.id]
+            return HistoryFileItem(
+                id: seed.id, name: seed.name,
+                sizeBytes: (saved?.totalBytes).flatMap { $0 > 0 ? $0 : nil } ?? input.knownSizes[seed.id.lowercased()],
+                magnet: saved?.magnet, dir: saved?.dir)
+        }
+        let finished = (fresh + input.history.filter { !inFlight.contains($0.id) }).map { item in
             var sharing = Sharing.notSharing
             if let seed = seeds[item.id] {
                 switch seed.status {

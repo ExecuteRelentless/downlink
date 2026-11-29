@@ -66,12 +66,19 @@ import TorlinkKit
         #expect(queue.map(\.id) == ["a9df29de659e590a8ad3cb084407be38ec2ce4f2", "2222222222222222222222222222222222222222"])
         #expect(queue[0].totalBytes == 219_538_056)
         #expect(queue[1].error == "Cannot add duplicate torrent")
+        #expect(queue[0].addedAt == 1_764_350_000_000)
 
         let history = StateFiles.decodeHistory(try Fixture.data("history.json"))
         #expect(history.count == 2)
         #expect(history[0].dir == "/tmp/torlink-fixture/downloads")
         #expect(history[0].sizeBytes == 129_241_752)
         #expect(history[1].completedAt == 1_764_200_000_000)
+    }
+
+    @Test func addedAtMayBeFractionalOrMissing() throws {
+        let json = #"[{"id":"a","addedAt":1764350000000.5},{"id":"b"},{"id":"c","addedAt":"soon"}]"#
+        let queue = StateFiles.decodeQueue(Data(json.utf8))
+        #expect(queue.map(\.addedAt) == [1_764_350_000_000.5, nil, nil])
     }
 
     @Test func aMissingOrCorruptStateFileReadsAsEmpty() throws {

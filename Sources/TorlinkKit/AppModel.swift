@@ -52,6 +52,9 @@ public final class AppModel {
     public private(set) var sharingCount = 0
     /// Bytes per second across every finished item being shared.
     public private(set) var uploadRate = 0.0
+    /// The main window's one list: downloads, then finished items.
+    public private(set) var transfers: [TransferRow] = []
+    public private(set) var totals = TransferTotals.zero
     /// A short message about the last action ("Already in your list"), cleared by the view.
     public var notice: String?
     /// Ids added this session but not yet in a snapshot, so the Download button flips at once.
@@ -81,8 +84,6 @@ public final class AppModel {
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
     @ObservationIgnored private var previousUploaded: [String: Int64] = [:]
     @ObservationIgnored private var knownSizes: [String: Int64] = [:]
-    /// Rows that just finished, kept briefly at 100% so the list can show the checkmark.
-    @ObservationIgnored private var completing: [String: DownloadRow] = [:]
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
         let settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
@@ -227,6 +228,7 @@ public final class AppModel {
         let old = engine
         engine = nil
         enginePhase = .stopped
+        totals = .zero
         if let old { _ = await old.stop() }
     }
 
@@ -260,25 +262,15 @@ public final class AppModel {
             snapshot: snapshot, queue: stateReader.queue(), history: stateReader.history(),
             knownSizes: knownSizes, previousUploaded: previousUploaded, elapsed: elapsed))
         previousUploaded = result.uploaded
-        let finishedIds = Set(result.finished.map(\.id))
-        for var row in downloads where row.status != .completed && finishedIds.contains(row.id)
-            && !result.downloads.contains(where: { $0.id == row.id }) {
-            row.status = .completed
-            row.progress = 100
-            row.speed = 0
-            row.eta = nil
-            completing[row.id] = row
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1.4))
-                self?.completing[row.id] = nil
-                self?.downloads.removeAll { $0.id == row.id && $0.status == .completed }
-            }
-        }
-        let rows = result.downloads + completing.values.filter { done in !result.downloads.contains { $0.id == done.id } }
-        if downloads != rows { downloads = rows }
+        if downloads != result.downloads { downloads = result.downloads }
         if finished != result.finished { finished = result.finished }
         sharingCount = result.sharingCount
         uploadRate = result.uploadRate
+        let missing = Set(result.finished.filter { !exists($0) }.map(\.id))
+        let rows = TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing)
+        if transfers != rows { transfers = rows }
+        let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
+        if totals != newTotals { totals = newTotals }
         pendingIds.subtract(result.downloads.map(\.id) + result.finished.map(\.id))
         return snapshot
     }

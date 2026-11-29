@@ -86,4 +86,30 @@ import TorlinkKit
         #expect(result.finished[0].sharing == .missing)
         #expect(result.downloads.count == 1)
     }
+
+    @Test func downloadsCarryTheirFolderAndAddedDate() throws {
+        let bunny = try #require(merge().downloads.first)
+        #expect(bunny.dir == "/tmp/torlink-fixture/downloads")
+        #expect(bunny.addedAt == Date(timeIntervalSince1970: 1_764_350_000))
+        let waiting = try #require(merge().downloads.first { $0.id.hasPrefix("1111") })
+        #expect(waiting.dir == nil)
+        #expect(waiting.addedAt == nil)
+    }
+
+    /// The poll where a download has just become a seed but history.json is not rewritten yet.
+    @Test func aSeedWithNoHistoryEntryStillYieldsAFinishedRow() throws {
+        let fresh = "6666666666666666666666666666666666666666"
+        let snap = Snapshot(seeds: [
+            SeedDTO(id: fresh, name: "Just Done", status: .seeding, peers: 1, uploaded: 2048),
+            SeedDTO(id: "4444444444444444444444444444444444444444", name: "Sintel", status: .seeding, peers: 3),
+        ])
+        let result = TransferMerger.merge(MergeInput(
+            snapshot: snap, queue: [], history: history, knownSizes: [fresh: 9_000]))
+        #expect(result.finished.map(\.name) == ["Just Done", "Sintel", "Tears of Steel"])
+        let row = result.finished[0]
+        #expect(row.id == fresh)
+        #expect(row.sizeBytes == 9_000)
+        #expect(row.sharing == .sharing(peers: 1, uploaded: 2048, rate: 0))
+        #expect(result.sharingCount == 2)
+    }
 }

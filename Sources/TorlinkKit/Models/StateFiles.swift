@@ -10,8 +10,10 @@ public struct QueueFileItem: Decodable, Sendable, Equatable {
     public var status: String?
     public var totalBytes: Int64?
     public var error: String?
+    /// Milliseconds since 1970.
+    public var addedAt: Double?
 
-    enum CodingKeys: String, CodingKey { case id, name, magnet, dir, status, totalBytes, error }
+    enum CodingKeys: String, CodingKey { case id, name, magnet, dir, status, totalBytes, error, addedAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -22,6 +24,7 @@ public struct QueueFileItem: Decodable, Sendable, Equatable {
         status = c.string(.status)
         totalBytes = c.int64(.totalBytes)
         error = c.string(.error)
+        addedAt = c.number(.addedAt)
     }
 }
 
