@@ -30,40 +30,6 @@ struct SetupView: View {
     }
 }
 
-struct CopyableCommand: View {
-    let command: String
-    @State private var copied = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(command)
-                .font(.body.monospaced())
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
-                copied = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    copied = false
-                }
-            } label: {
-                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 16)
-            }
-            .buttonStyle(.borderless)
-            .help("Copy to clipboard")
-            .accessibilityLabel(copied ? "Copied" : "Copy \(command)")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator) }
-    }
-}
-
 struct EngineFailedView: View {
     @Environment(\.appModel) private var model
     let message: String

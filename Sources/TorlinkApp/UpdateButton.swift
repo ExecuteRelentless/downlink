@@ -38,13 +38,14 @@ struct UpdateButton: View {
                     }
                     .frame(height: 110)
                     Button("Try Again") { Task { await model.runUpdate() } }
-                case .manual(let command):
-                    Text("torlink is installed in a folder that needs an administrator to change. Run this in Terminal, then reopen Torlink:")
+                case .rejected(let reason):
+                    Text("torlink \(version.description) didn't pass its check (\(reason)), so Torlink keeps the version it has.")
                         .fixedSize(horizontal: false, vertical: true)
-                    CopyableCommand(command: command)
-                case .managedByNix:
-                    Text("torlink was installed with Nix. Update it the way you installed it, then reopen Torlink.")
+                    Button("OK") { model.dismissUpdate() }
+                case .needsNewerApp:
+                    Text("torlink \(version.description) needs a newer Torlink.")
                         .fixedSize(horizontal: false, vertical: true)
+                    Link("Download the newest Torlink", destination: AppInfo.releasesURL)
                 }
             }
             .font(.callout)

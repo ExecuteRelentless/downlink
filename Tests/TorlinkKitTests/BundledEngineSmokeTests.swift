@@ -88,4 +88,14 @@ struct BundledEngineSmokeTests {
         #expect(try await TorlinkAPI(endpoint: endpoint).health().ok)
         #expect(await engine.stop() == .exited(code: 0))
     }
+
+    /// The updater's real self-test, on an engine known to be good, and with a wrong version.
+    @Test(.timeLimit(.minutes(1)))
+    func theUpdaterSelfTestPassesTheStagedEngine() async throws {
+        let manifest = try EngineManifest.read(StagedPayload.engine)
+        let version = try #require(SemVer(parsing: manifest.torlnk))
+        #expect(await EngineSelfTest.run(node: StagedPayload.node, engine: StagedPayload.engine, version: version, home: home) == nil)
+        #expect(await EngineSelfTest.run(node: StagedPayload.node, engine: StagedPayload.engine, version: SemVer(9, 9, 9), home: home)
+            == "--version printed \(version), not 9.9.9")
+    }
 }

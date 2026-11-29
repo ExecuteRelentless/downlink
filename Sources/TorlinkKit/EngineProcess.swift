@@ -33,13 +33,38 @@ public enum StopOutcome: Equatable, Sendable {
     case notRunning
 }
 
+/// What AppModel needs from a running engine. `EngineProcess` is the real one; tests swap in
+/// fakes through `EngineRunner`.
+public protocol EngineHandle: AnyObject, Sendable {
+    var events: AsyncStream<EngineEvent> { get }
+    var stderrTail: String { get async }
+    func start() async throws -> Endpoint
+    func stop() async -> StopOutcome
+}
+
+/// How AppModel probes and starts engines.
+public struct EngineRunner: Sendable {
+    public var probe: @Sendable (_ node: URL, _ cli: URL, _ home: URL, _ stateDir: URL) async -> Tools?
+    public var make: @Sendable (EngineConfig) -> any EngineHandle
+
+    public init(probe: @escaping @Sendable (URL, URL, URL, URL) async -> Tools?,
+                make: @escaping @Sendable (EngineConfig) -> any EngineHandle) {
+        self.probe = probe
+        self.make = make
+    }
+
+    public static let live = EngineRunner(
+        probe: { await EngineProbe.tools(node: $0, cli: $1, home: $2, stateDir: $3) },
+        make: { EngineProcess(config: $0) })
+}
+
 /// Owns one `torlnk serve` child.
 ///
 /// It runs under a small sh wrapper whose stdin is a pipe only this app holds the write end
 /// of. When the app goes away for any reason, SIGKILL included, the pipe closes, the
 /// wrapper's watchdog reads EOF and sends serve SIGTERM, and serve flushes its state and
 /// exits. stop() uses the same path, with SIGKILL only as a 3 s fallback.
-public actor EngineProcess {
+public actor EngineProcess: EngineHandle {
     /// Verified with `sleep` as the child: closing stdin kills it within a second and the
     /// child's own exit code propagates. The pid written is serve's, for the orphan sweep.
     public static let wrapperScript = #"exec 3<&0; "$@" </dev/null & child=$!; echo $child > "$TORLINK_MAC_PIDFILE"; (cat <&3 >/dev/null; kill -TERM $child 2>/dev/null) & wd=$!; wait $child; code=$?; kill $wd 2>/dev/null; exit $code"#

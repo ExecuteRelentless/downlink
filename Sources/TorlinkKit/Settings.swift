@@ -49,4 +49,16 @@ public struct Settings {
         get { defaults.string(forKey: "latestKnownTorlnk").flatMap(SemVer.init(parsing:)) }
         nonmutating set { defaults.set(newValue?.description, forKey: "latestKnownTorlnk") }
     }
+
+    /// That release's `engines.node`, for the Node gate when the Update button is pressed.
+    public var latestKnownNodeRange: String? {
+        get { defaults.string(forKey: "latestKnownNodeRange") }
+        nonmutating set { defaults.set(newValue, forKey: "latestKnownNodeRange") }
+    }
+
+    /// The torlnk version that last started, so a newer one's first start backs up the state.
+    public var lastStartedTorlnk: SemVer? {
+        get { defaults.string(forKey: "lastStartedTorlnk").flatMap(SemVer.init(parsing:)) }
+        nonmutating set { defaults.set(newValue?.description, forKey: "lastStartedTorlnk") }
+    }
 }

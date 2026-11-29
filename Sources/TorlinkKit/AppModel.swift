@@ -18,9 +18,12 @@ public enum EnginePhase: Equatable, Sendable {
 public enum UpdatePhase: Equatable, Sendable {
     case idle
     case running
+    /// Nothing changed; Try Again may work.
     case failed(stderrTail: String)
-    case manual(command: String)
-    case managedByNix
+    /// The version failed its self-test and is not offered again.
+    case rejected(reason: String)
+    /// The release needs a newer Node than this app carries: a newer app is the way.
+    case needsNewerApp
 }
 
 public enum SearchPhase: Equatable, Sendable {
@@ -79,8 +82,14 @@ public final class AppModel {
     /// A newer torlnk on npm, offered with an Update button (never run automatically).
     public private(set) var availableUpdate: SemVer?
     public private(set) var updatePhase: UpdatePhase = .idle
+    /// The engine folder running now: bundled, or an update.
+    public private(set) var activeEngine: EngineCandidate?
+    /// Set when an updated engine failed and the app fell back to an older one.
+    public var fallbackNotice: String?
     /// Swapped in tests; the real one asks registry.npmjs.org.
     @ObservationIgnored public var registryFetch: @Sendable () async throws -> Data = UpdateCheck.fetchRegistry
+    /// Swapped in tests for engines that only pretend.
+    @ObservationIgnored public var runner = EngineRunner.live
 
     /// Set by the window: polling backs off while it is hidden.
     public var windowVisible = true {
@@ -89,7 +98,11 @@ public final class AppModel {
 
     @ObservationIgnored private var searchRunner: SearchRunner?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var engine: EngineProcess?
+    @ObservationIgnored private var engine: (any EngineHandle)?
+    /// After a launch: what was still to try, what failed first, and when the engine started,
+    /// so an update that exits within 10 s of its first start can still fall back.
+    @ObservationIgnored private var launched: (remaining: [EngineCandidate], failed: [LaunchFailure], at: ContinuousClock.Instant)?
+    @ObservationIgnored private var updateTask: Task<Void, Never>?
     @ObservationIgnored private var engineEvents: Task<Void, Never>?
     @ObservationIgnored private(set) var api: TorlinkAPI?
     @ObservationIgnored private var restartedAutomatically = false
@@ -135,21 +148,88 @@ public final class AppModel {
     // MARK: Tools
 
     /// Picks the engine (newest verified update, one previous, then the bundled one) and
-    /// starts the first that answers `--version`.
+    /// starts the first that runs, falling back down the order.
     public func locateTools() async {
         toolPhase = .locating
-        for candidate in engineOrder() {
+        fallbackNotice = nil
+        launched = nil
+        await launch(engineOrder()[...], failed: [])
+    }
+
+    private struct LaunchFailure {
+        var engine: EngineCandidate
+        var reason: String
+    }
+
+    /// Tries each engine in turn. A healthy start settles the launch: updates that failed before
+    /// it are rejected, since the fault was theirs. If every engine fails, nothing is rejected
+    /// and the failed screen shows.
+    private func launch(_ order: ArraySlice<EngineCandidate>, failed: [LaunchFailure]) async {
+        var queue = order
+        var failed = failed
+        var restored = Set<SemVer>()
+        var probed = false
+        while let candidate = queue.first {
             guard let node = environment.node,
-                  let tools = await EngineProbe.tools(node: node, cli: candidate.cli, home: environment.home,
-                                                      stateDir: environment.engineStateDir) else { continue }
+                  let tools = await runner.probe(node, candidate.cli, environment.home, environment.engineStateDir) else {
+                queue.removeFirst()
+                failed.append(LaunchFailure(engine: candidate, reason: "--version did not answer"))
+                continue
+            }
+            probed = true
+            if !restored.contains(candidate.version) { backUpStateIfNew(tools.torlnkVersion) }
+            activeEngine = candidate
             toolPhase = .ready(tools)
-            Task { await checkForUpdateIfDue(tools) }
             searchRunner = SearchRunner(node: tools.node, cli: tools.cli, environment: childEnvironment(tools))
+            restartedAutomatically = false
             await startEngine(tools)
-            return
+            if enginePhase == .running {
+                settings.lastStartedTorlnk = tools.torlnkVersion
+                launched = (Array(queue.dropFirst()), failed, .now)
+                settle(failed, using: tools)
+                Task { await checkForUpdate(force: false) }
+                return
+            }
+            // An older engine may fail only on state a newer one rewrote: its backup, once.
+            if !failed.isEmpty, !restored.contains(candidate.version), restoreBackup(candidate.version) {
+                restored.insert(candidate.version)
+                continue
+            }
+            queue.removeFirst()
+            failed.append(LaunchFailure(engine: candidate, reason: "serve did not become healthy"))
         }
-        await stopEngine()
-        toolPhase = .damaged
+        if !probed {
+            await stopEngine()
+            activeEngine = nil
+            toolPhase = .damaged
+        }
+    }
+
+    private func settle(_ failed: [LaunchFailure], using tools: Tools) {
+        let store = EngineStore(root: environment.engineUpdates)
+        for failure in failed where failure.engine.origin == .update {
+            try? store.reject(failure.engine.version, reason: failure.reason)
+            store.remove(failure.engine.version)
+        }
+        if let first = failed.first {
+            fallbackNotice = "torlink \(first.engine.version) didn't start, so the app is using \(tools.torlnkVersion)."
+        }
+    }
+
+    private var dataDir: URL { environment.engineStateDir.appendingPathComponent("data", isDirectory: true) }
+
+    /// Before a version's first start, `data/*.json` goes to `engine-backups/<previous>/`.
+    private func backUpStateIfNew(_ version: SemVer) {
+        guard let previous = settings.lastStartedTorlnk, previous != version else { return }
+        StateBackup.copyJSON(from: dataDir, to: environment.engineBackups.appendingPathComponent(previous.description))
+    }
+
+    /// Puts `engine-backups/<version>/` back; false when there is none.
+    private func restoreBackup(_ version: SemVer) -> Bool {
+        let backup = environment.engineBackups.appendingPathComponent(version.description)
+        guard FileManager.default.fileExists(atPath: backup.path) else { return false }
+        StateBackup.copyJSON(from: backup, to: dataDir)
+        return true
     }
 
     /// The launch order. Also sweeps unfinished installs and deletes updates the resolver dropped.
@@ -171,32 +251,64 @@ public final class AppModel {
 
     // MARK: Updating torlink
 
-    private func checkForUpdateIfDue(_ tools: Tools) async {
-        if UpdateCheck.isDue(lastCheck: settings.lastUpdateCheck) {
+    /// The daily registry check (`force` for Check Now). Updates never apply to a developer's
+    /// engine, and a rejected version is not offered again.
+    public func checkForUpdate(force: Bool) async {
+        guard case .ready(let tools) = toolPhase, !environment.developerOverride else { return }
+        if force || UpdateCheck.isDue(lastCheck: settings.lastUpdateCheck) {
             settings.lastUpdateCheck = Date()
             if let latest = await UpdateCheck.latest(installed: tools.torlnkVersion, fetch: registryFetch) {
-                settings.latestKnownTorlnk = latest
+                settings.latestKnownTorlnk = latest.version
+                settings.latestKnownNodeRange = latest.nodeRange
             }
         }
-        availableUpdate = settings.latestKnownTorlnk.flatMap { $0 > tools.torlnkVersion ? $0 : nil }
+        let rejected = EngineStore(root: environment.engineUpdates).rejected()
+        guard updatePhase == .idle else { return }
+        availableUpdate = settings.latestKnownTorlnk.flatMap { $0 > tools.torlnkVersion && rejected[$0] == nil ? $0 : nil }
     }
 
-    /// The Update button: npm install, then find the tools again and restart the engine.
+    /// The Update button: install the offered version beside the bundled engine, self-test it,
+    /// then start it through the usual launch (which falls back if it misbehaves).
     public func runUpdate() async {
-        guard case .ready(let tools) = toolPhase, updatePhase != .running else { return }
-        updatePhase = .running
-        switch await TorlinkUpdater(tools: tools).update() {
-        case .updated:
-            updatePhase = .idle
-            availableUpdate = nil
-            await locateTools()
-        case .failed(let tail):
-            updatePhase = .failed(stderrTail: tail)
-        case .manual(let command):
-            updatePhase = .manual(command: command)
-        case .managedByNix:
-            updatePhase = .managedByNix
+        guard updateTask == nil, updatePhase != .running, case .ready = toolPhase, let version = availableUpdate else { return }
+        guard let node = environment.node, let npm = environment.npm, let bundled = environment.bundledEngine,
+              let base = try? EngineManifest.read(bundled) else {
+            updatePhase = .failed(stderrTail: "This copy of \(AppInfo.name) can't update its engine. Download it again.")
+            return
         }
+        updatePhase = .running
+        let home = environment.home
+        let installer = UpdateInstaller(
+            node: node, npm: npm, store: EngineStore(root: environment.engineUpdates), cache: environment.npmCache,
+            home: home, base: base,
+            selfTest: { await EngineSelfTest.run(node: $0, engine: $1, version: $2, home: home) })
+        let range = settings.latestKnownNodeRange
+        let task = Task { [weak self] in
+            let outcome = await installer.install(version, nodeRange: range)
+            guard let self else { return }
+            self.updateTask = nil
+            switch outcome {
+            case .installed:
+                self.updatePhase = .idle
+                self.availableUpdate = nil
+                await self.locateTools()
+            case .failed(let tail): self.updatePhase = .failed(stderrTail: tail)
+            case .rejected(let reason): self.updatePhase = .rejected(reason: reason)
+            case .needsNewerApp: self.updatePhase = .needsNewerApp
+            }
+        }
+        updateTask = task
+        await task.value
+    }
+
+    /// Stops npm; nothing is changed.
+    public func cancelUpdate() { updateTask?.cancel() }
+
+    /// Closes an offer that cannot be taken (rejected, or needs a newer app).
+    public func dismissUpdate() {
+        guard updatePhase != .running else { return }
+        availableUpdate = nil
+        updatePhase = .idle
     }
 
     // MARK: Engine
@@ -234,7 +346,7 @@ public final class AppModel {
         enginePhase = .starting
         await prepareSpawn()
         guard generation == engineGeneration else { return }
-        let engine = EngineProcess(config: EngineConfig(
+        let engine = runner.make(EngineConfig(
             node: tools.node,
             cli: tools.cli,
             environment: childEnvironment(tools),
@@ -268,7 +380,7 @@ public final class AppModel {
         }
     }
 
-    private func handle(_ event: EngineEvent, from source: EngineProcess) {
+    private func handle(_ event: EngineEvent, from source: any EngineHandle) {
         guard source === engine else { return }
         switch event {
         case .recoveredPaused:
@@ -276,6 +388,14 @@ public final class AppModel {
         case .exited(let code, let tail):
             api = nil
             guard case .ready(let tools) = toolPhase else { return }
+            if let launched, let active = activeEngine, active.origin == .update, !launched.remaining.isEmpty,
+               ContinuousClock.now - launched.at < .seconds(10) {
+                // An update that dies right after its first start: try the next engine instead.
+                self.launched = nil
+                let failed = launched.failed + [LaunchFailure(engine: active, reason: "exited right after starting (code \(code))")]
+                Task { await launch(launched.remaining[...], failed: failed) }
+                return
+            }
             if restartedAutomatically {
                 enginePhase = .failed(message: "The download engine stopped (exit code \(code)).", stderrTail: tail)
             } else {
@@ -328,11 +448,9 @@ public final class AppModel {
         }
     }
 
-    /// The Restart button: a fresh start that may auto-restart once again.
+    /// The Restart button: a fresh launch down the whole order, which may fall back again.
     public func restartEngine() async {
-        guard case .ready(let tools) = toolPhase else { return }
-        restartedAutomatically = false
-        await startEngine(tools)
+        await locateTools()
     }
 
     private func stopEngine() async {
@@ -351,6 +469,7 @@ public final class AppModel {
     /// Quit: close the pipe so serve flushes its state and exits (downloads resume next launch).
     public func shutdown() async {
         cancelSearch()
+        updateTask?.cancel()
         // A start still queued or booting gives up its engine instead of outliving the quit.
         startTicket += 1
         engineGeneration += 1
