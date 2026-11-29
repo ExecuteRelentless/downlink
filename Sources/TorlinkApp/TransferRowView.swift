@@ -8,6 +8,9 @@ struct TransferRowView: View {
     let row: TransferRow
     let compact: Bool
     @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appModel) private var model
+    @Environment(\.windowState) private var ui
     /// The label of the row button under the pointer, shown in place of the status line.
     @State private var hint: String?
     @State private var hovering = false
@@ -20,13 +23,36 @@ struct TransferRowView: View {
         }
         .monospacedDigit()
         .help(row.name)
-        .accessibilityElement(children: .contain)
+        // One VoiceOver element per row, with the row buttons as actions: compact rows only
+        // show their buttons on hover, so they would otherwise have none.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.name)
+        .accessibilityValue(spokenStatus)
+        .accessibilityActions {
+            if let control = row.control, model.can(control.action, [row.id]) {
+                Button(control.label) { model.apply(control.action, to: [row.id]) }
+            }
+            Button("Show in Finder") { ui.reveal(row, model) }
+        }
     }
+
+    /// The status for VoiceOver: percent first, and words for the rate arrows.
+    private var spokenStatus: String {
+        let status = TransferText.statusLine(row)
+            .replacingOccurrences(of: "↓", with: "download speed")
+            .replacingOccurrences(of: "↑", with: "upload speed")
+            .replacingOccurrences(of: " – ", with: ", ")
+        return "\(row.progress) percent, \(status)"
+    }
+
+    /// The full error, which the one-line status may cut off.
+    private var errorHelp: String { row.state == .failed ? (row.error ?? "Download failed") : row.name }
 
     private var normalBody: some View {
         HStack(alignment: .center, spacing: 10) {
             FileIcon(name: row.name, size: 36, caution: row.state.hasCaution)
-            VStack(alignment: .leading, spacing: 1) {
+            // 16 + 13 + 16 + 13 pt of lines: the four have to fit 62 pt with no spacing.
+            VStack(alignment: .leading, spacing: 0) {
                 Text(row.name)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
@@ -39,10 +65,12 @@ struct TransferRowView: View {
                     ProgressBar(fraction: row.barFraction, fill: row.state.barColor, onSelection: selected)
                     RowButtons(row: row, size: 16, selected: selected, hint: $hint)
                 }
+                .frame(height: 16)
                 Text(hint ?? TransferText.statusLine(row))
                     .font(.system(size: 11))
                     .foregroundStyle(hint == nil ? statusStyle : AnyShapeStyle(.secondary))
                     .lineLimit(1)
+                    .help(errorHelp)
             }
         }
         .frame(height: 62)
@@ -63,9 +91,11 @@ struct TransferRowView: View {
                 } else {
                     Text(TransferText.compactStatus(row))
                         .font(.system(size: 11))
-                        .foregroundStyle(statusStyle)
+                        // On the selection the fill sits under the text, so it goes full white.
+                        .foregroundStyle(selected ? AnyShapeStyle(Color.white) : statusStyle)
                         .lineLimit(1)
                         .layoutPriority(1)
+                        .help(errorHelp)
                 }
             }
             .padding(.horizontal, 6)
@@ -73,8 +103,10 @@ struct TransferRowView: View {
             .background(alignment: .leading) {
                 GeometryReader { geo in
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(selected ? Color.white.opacity(0.25) : row.state.barColor.opacity(0.3))
-                        .frame(width: geo.size.width * min(max(row.barFraction, 0), 1))
+                        .fill(selected ? Color.white.opacity(0.18) : row.state.barColor.opacity(0.3))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.35)) {
+                            $0.frame(width: geo.size.width * min(max(row.barFraction, 0), 1))
+                        }
                 }
                 .accessibilityHidden(true)
             }
@@ -99,22 +131,14 @@ private struct RowButtons: View {
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
 
-    private var control: (symbol: String, label: String, action: TransferAction)? {
-        switch row.state {
-        case .downloading, .queued: ("pause.circle.fill", "Pause", .pause)
-        case .paused: ("play.circle.fill", "Resume", .resume)
-        case .failed: ("arrow.clockwise.circle.fill", "Retry", .retry)
-        case .seeding: ("pause.circle.fill", "Stop Sharing", .stopSharing)
-        case .finished: ("arrow.up.circle", "Share", .share)
-        case .missing, .unknown: nil
-        }
-    }
-
     var body: some View {
         HStack(spacing: 2) {
-            if let control {
+            if let control = row.control {
                 button(control.symbol, control.label) { model.apply(control.action, to: [row.id]) }
                     .disabled(!model.can(control.action, [row.id]))
+            } else {
+                // Keeps every bar the same length when a state has no action.
+                Color.clear.frame(width: size, height: size)
             }
             button("magnifyingglass.circle.fill", "Show in Finder") { ui.reveal(row, model) }
         }
@@ -123,16 +147,42 @@ private struct RowButtons: View {
 
     private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size))
-                .frame(width: size + 2, height: size + 2)
-                .contentShape(Rectangle())
+            RowButtonIcon(symbol: symbol, size: size)
         }
         .buttonStyle(.borderless)
         .foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
         .help(label)
         .accessibilityLabel("\(label) \(row.name)")
         .onHover { hint = $0 ? label : (hint == label ? nil : hint) }
+    }
+}
+
+/// An explicit foreground style skips the automatic disabled dimming, so it is done here.
+private struct RowButtonIcon: View {
+    let symbol: String
+    let size: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size))
+            .frame(width: size, height: size)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.35)
+    }
+}
+
+extension TransferRow {
+    /// The one action a row's control button offers in this state.
+    var control: (symbol: String, label: String, action: TransferAction)? {
+        switch state {
+        case .downloading, .queued: ("pause.circle.fill", "Pause", .pause)
+        case .paused: ("play.circle.fill", "Resume", .resume)
+        case .failed: ("arrow.clockwise.circle.fill", "Retry", .retry)
+        case .seeding: ("pause.circle.fill", "Stop Sharing", .stopSharing)
+        case .finished: ("arrow.up.circle", "Share", .share)
+        case .missing, .unknown: nil
+        }
     }
 }
 
