@@ -8,8 +8,31 @@ public struct SearchDocument: Decodable, Sendable, Equatable {
     public var sources: [String: SourceOutcome]
     public var results: [SearchResult]
 
+    init(query: String, category: String, count: Int, sources: [String: SourceOutcome], results: [SearchResult]) {
+        (self.query, self.category, self.count, self.sources, self.results) = (query, category, count, sources, results)
+    }
+
     public static func decode(_ data: Data) throws -> SearchDocument {
         try JSONDecoder().decode(SearchDocument.self, from: data)
+    }
+
+    /// Several category searches as one: a source counts as answered if it answered anywhere,
+    /// and each torrent appears once (its best-seeded copy), most seeders first.
+    public static func merged(_ docs: [SearchDocument], query: String, category: String = "all") -> SearchDocument {
+        var sources: [String: SourceOutcome] = [:]
+        var best: [String: SearchResult] = [:]
+        var order: [String] = []
+        for doc in docs {
+            for (key, outcome) in doc.sources where sources[key]?.ok != true { sources[key] = outcome }
+            for r in doc.results {
+                if let old = best[r.id] { if r.seeders > old.seeders { best[r.id] = r } }
+                else { best[r.id] = r; order.append(r.id) }
+            }
+        }
+        let results = order.enumerated().compactMap { i, id in best[id].map { (i, $0) } }
+            .sorted { $0.1.seeders != $1.1.seeders ? $0.1.seeders > $1.1.seeders : $0.0 < $1.0 }
+            .map(\.1)
+        return SearchDocument(query: query, category: category, count: results.count, sources: sources, results: results)
     }
 
     /// True when sources were asked and none answered (torlnk exits 1 in that case).

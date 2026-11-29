@@ -98,6 +98,9 @@ public final class AppModel {
 
     @ObservationIgnored private var searchRunner: SearchRunner?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchToken: UUID?
+    /// A category is still searching after the first results came in.
+    public private(set) var searchStillRunning = false
     @ObservationIgnored private var engine: (any EngineHandle)?
     /// After a launch: what was still to try, what failed first, and when the engine started,
     /// so an update that exits within 10 s of its first start can still fall back.
@@ -1186,24 +1189,43 @@ public final class AppModel {
         let category = self.category
         searchTask?.cancel()
         searchPhase = .searching
+        searchStillRunning = true
+        let token = UUID()
+        searchToken = token
         searchTask = Task { [weak self] in
+            defer { if self?.searchToken == token { self?.searchStillRunning = false } }
             do {
-                let doc = try await runner.search(query: text, category: category)
+                // Results show as each category answers; the last one ends the search.
+                let show: @Sendable (SearchDocument) async -> Void = { [weak self] partial in
+                    await self?.showPartial(partial, token: token)
+                }
+                let doc = try await runner.search(query: text, category: category, onPartial: show)
+                guard self?.searchToken == token else { return }
                 self?.searchPhase = .done(doc)
             } catch is CancellationError {
                 // A newer search or a cancel owns the phase now.
             } catch SearchError.failed(_, let tail) {
+                guard self?.searchToken == token else { return }
                 self?.searchPhase = .failed(tail.isEmpty ? "torlnk search stopped unexpectedly." : tail)
             } catch {
+                guard self?.searchToken == token else { return }
                 self?.searchPhase = .failed(error.localizedDescription)
             }
         }
     }
 
+    private func showPartial(_ doc: SearchDocument, token: UUID) {
+        if searchToken == token { searchPhase = .done(doc) }
+    }
+
     public func cancelSearch() {
         searchTask?.cancel()
         searchTask = nil
+        searchToken = nil
+        searchStillRunning = false
         if let runner = searchRunner { Task { await runner.cancel() } }
+        // Results already on screen stay; only a search with nothing yet goes back to idle.
+        if case .done = searchPhase { return }
         searchPhase = .idle
     }
 }

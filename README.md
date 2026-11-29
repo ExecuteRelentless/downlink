@@ -64,6 +64,10 @@ swift scripts/make-icon.swift   # redraws Support/AppIcon.icns
 
 Both bundles are ad-hoc signed, so macOS asks again for Downloads-folder and local-network access after each rebuild. The Debug build keeps its state apart from the release build because the bundle id differs.
 
+## Search
+
+All searches the 4 categories (games, movies, TV, anime) side by side and shows each one's results as it answers, because `torlnk search` prints nothing until its slowest source is done. Each source gets 8 seconds. Results come most seeded first, one row per torrent. A pasted release name with dots or underscores ("big.buck.bunny") is searched with spaces; a magnet link or info hash typed in the field is added instead of searched.
+
 ## Updating torlink
 
 Search sources are compiled into torlnk, so a new or fixed source arrives by updating torlnk. Once a day the app asks registry.npmjs.org for the latest version and, when it is newer, offers an Update button in the toolbar (it never updates on its own; Settings > Check Now asks at once). The update:

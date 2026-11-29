@@ -4,9 +4,12 @@
 #   FAKE_ARGS_FILE where to record the arguments, one per line
 #   FAKE_PIDFILE   slow mode writes its pid here before sleeping
 #   FAKE_COUNT     big mode: how many results to print
+#   FAKE_SLOW_CATEGORY  ok mode: a run whose --category is this one hangs (a dead source)
 [ -n "${FAKE_ARGS_FILE:-}" ] && printf '%s\n' "$@" > "$FAKE_ARGS_FILE"
 case "${FAKE_MODE:-ok}" in
-  ok)   cat "$FAKE_DOC" ;;
+  ok)
+    case " $* " in *" --category ${FAKE_SLOW_CATEGORY:-none} "*) [ -n "${FAKE_PIDFILE:-}" ] && echo $$ >> "$FAKE_PIDFILE"; exec sleep 30 ;; esac
+    cat "$FAKE_DOC" ;;
   fail) cat "$FAKE_DOC"; exit 1 ;;
   slow) echo $$ > "$FAKE_PIDFILE"; exec sleep 30 ;;
   big)

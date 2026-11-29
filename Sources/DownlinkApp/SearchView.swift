@@ -130,7 +130,7 @@ private struct SearchStatusLine: View {
                     showSources.toggle()
                 } label: {
                     HStack(spacing: 4) {
-                        Text("\(doc.results.count) \(doc.results.count == 1 ? "result" : "results") · \(answered) of \(doc.sources.count) sources answered")
+                        Text("\(doc.results.count) \(doc.results.count == 1 ? "result" : "results") · " + (model.searchStillRunning ? "\(answered) sources answered so far" : "\(answered) of \(doc.sources.count) sources answered"))
                         Image(systemName: "info.circle")
                     }
                 }
@@ -138,6 +138,13 @@ private struct SearchStatusLine: View {
                 .foregroundStyle(.secondary)
                 .popover(isPresented: $showSources, arrowEdge: .bottom) { SourcesPopover(doc: doc) }
                 .accessibilityHint("Shows which sources answered")
+                if model.searchStillRunning {
+                    ProgressView().controlSize(.small)
+                    Text("Still searching…").foregroundStyle(.secondary)
+                    Button("Cancel") { model.cancelSearch() }
+                        .buttonStyle(.link)
+                        .keyboardShortcut(.cancelAction)
+                }
             default:
                 Text(" ")
             }
@@ -181,6 +188,11 @@ private struct ResultsTable: View {
                 Text(r.name).lineLimit(1).help(r.name)
             }
             .width(min: 240, ideal: 420)
+            // Download sits next to the name (owner 2026-11-29), not off at the far right.
+            TableColumn("") { r in
+                DownloadButton(result: r)
+            }
+            .width(112)
             TableColumn("Size", value: \.sizeBytes) { r in
                 Text(r.sizeBytes > 0 ? Format.bytes(r.sizeBytes) : "–").monospacedDigit()
             }
@@ -197,10 +209,6 @@ private struct ResultsTable: View {
                 Text(Format.relative(r.added)).foregroundStyle(.secondary).monospacedDigit()
             }
             .width(min: 70, ideal: 90)
-            TableColumn("") { r in
-                DownloadButton(result: r)
-            }
-            .width(112)
         }
     }
 }
