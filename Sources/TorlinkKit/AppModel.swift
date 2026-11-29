@@ -311,11 +311,8 @@ public final class AppModel {
         add(id: nil) { api, seedTime in try await api.add(torrent: data, seedTime: seedTime) }
     }
 
-    /// The limit that stops sharing as soon as torlink's reaper looks (about every 30 s).
-    static let stopSharingSoon = "1s"
-
     /// The seed limit every add carries, unless the user keeps sharing.
-    var addSeedTime: String? { settings.keepSharing ? nil : Self.stopSharingSoon }
+    var addSeedTime: String? { settings.keepSharing ? nil : TransferActions.stopSharingSoon }
 
     /// Runs one user action against the engine, says what went wrong, then polls.
     private func perform(_ work: @escaping @MainActor (TorlinkAPI) async throws -> Void) {
@@ -364,6 +361,33 @@ public final class AppModel {
         }
     }
 
+    /// Runs `action` over the transfers with these ids as one request batch. A failing call
+    /// doesn't stop the rest (Pause All with one gone item still pauses the others).
+    public func apply(_ action: TransferAction, to ids: Set<String>) {
+        let calls = TransferActions.plan(action, rows: transfers.filter { ids.contains($0.id) }, keepSharing: settings.keepSharing)
+        guard !calls.isEmpty else { return }
+        perform { api in
+            var firstError: Error?
+            for call in calls {
+                do {
+                    switch call {
+                    case .control(let id, let action): try await api.control(id: id, action: action)
+                    case .setSeedTime(let id, let limit): try await api.setSeedTime(id: id, limit)
+                    case .add(let magnet, let seedTime): try await api.add(magnet: magnet, seedTime: seedTime)
+                    }
+                } catch {
+                    firstError = firstError ?? error
+                }
+            }
+            if let firstError { throw firstError }
+        }
+    }
+
+    /// True when `action` would do something for at least one of these ids.
+    public func can(_ action: TransferAction, _ ids: Set<String>) -> Bool {
+        !TransferActions.plan(action, rows: transfers.filter { ids.contains($0.id) }, keepSharing: false).isEmpty
+    }
+
     func control(_ id: String, _ action: ControlAction) {
         perform { api in try await api.control(id: id, action: action) }
     }
@@ -392,8 +416,18 @@ public final class AppModel {
         guard api != nil else { return }
         let ids = downloads.map(\.id)
         perform { api in
-            for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after(Self.stopSharingSoon)) }
+            for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after(TransferActions.stopSharingSoon)) }
         }
+    }
+
+    /// The folder a transfer downloads into.
+    public func folder(for row: TransferRow) -> URL {
+        row.dir.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? downloadDir
+    }
+
+    /// Where a transfer's data is so far, or `.missing`.
+    public func locate(_ row: TransferRow) -> FinishedItem {
+        FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name)
     }
 
     /// The folder a finished item was downloaded into.
