@@ -96,9 +96,9 @@ final class MainWindowState {
 
     static func isOpenable(_ row: TransferRow) -> Bool { row.state == .finished || row.state == .seeding }
 
-    /// The item Quick Look shows: the first selected finished item that is on disk.
-    func quickLookTarget(_ model: AppModel) -> URL? {
-        for row in selectedRows(model) where Self.isOpenable(row) {
+    /// The item Quick Look shows: the first of these finished items that is on disk.
+    func quickLookTarget(_ ids: Set<String>, _ model: AppModel) -> URL? {
+        for row in model.transfers where ids.contains(row.id) && Self.isOpenable(row) {
             switch model.locate(row) {
             case .file(let url), .folder(let url, _): return url
             case .missing: continue
@@ -107,8 +107,12 @@ final class MainWindowState {
         return nil
     }
 
-    func toggleQuickLook(_ model: AppModel) {
-        quickLookURL = quickLookURL == nil ? quickLookTarget(model) : nil
+    func toggleQuickLook(_ ids: Set<String>, _ model: AppModel) {
+        quickLookURL = quickLookURL == nil ? quickLookTarget(ids, model) : nil
+    }
+
+    func copyMagnets(_ ids: Set<String>, _ model: AppModel) {
+        copy(model.transfers.filter { ids.contains($0.id) }.map(Self.magnet))
     }
 
     // MARK: Pasteboard

@@ -76,5 +76,12 @@ struct TransferToolbar: ToolbarContent {
             .help("Search every source for something to download")
             .disabled(!running)
         }
+        ToolbarItem(placement: .automatic) {
+            Button { ui.toggleQuickLook(ui.selection, model) } label: {
+                Label("Quick Look", systemImage: "eye")
+            }
+            .help("Quick Look the selected item")
+            .disabled(ui.selection.isEmpty)
+        }
     }
 }

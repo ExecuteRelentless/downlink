@@ -8,6 +8,9 @@ struct TransferRowView: View {
     let row: TransferRow
     let compact: Bool
     @Environment(\.backgroundProminence) private var prominence
+    /// The label of the row button under the pointer, shown in place of the status line.
+    @State private var hint: String?
+    @State private var hovering = false
 
     private var selected: Bool { prominence == .increased }
 
@@ -17,7 +20,7 @@ struct TransferRowView: View {
         }
         .monospacedDigit()
         .help(row.name)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private var normalBody: some View {
@@ -32,11 +35,13 @@ struct TransferRowView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                ProgressBar(fraction: row.barFraction, fill: row.state.barColor, onSelection: selected)
-                    .padding(.vertical, 2)
-                Text(TransferText.statusLine(row))
+                HStack(spacing: 4) {
+                    ProgressBar(fraction: row.barFraction, fill: row.state.barColor, onSelection: selected)
+                    RowButtons(row: row, size: 16, selected: selected, hint: $hint)
+                }
+                Text(hint ?? TransferText.statusLine(row))
                     .font(.system(size: 11))
-                    .foregroundStyle(statusStyle)
+                    .foregroundStyle(hint == nil ? statusStyle : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
         }
@@ -53,11 +58,15 @@ struct TransferRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
-                Text(TransferText.compactStatus(row))
-                    .font(.system(size: 11))
-                    .foregroundStyle(statusStyle)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                if hovering {
+                    RowButtons(row: row, size: 14, selected: selected, hint: $hint)
+                } else {
+                    Text(TransferText.compactStatus(row))
+                        .font(.system(size: 11))
+                        .foregroundStyle(statusStyle)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
             }
             .padding(.horizontal, 6)
             .frame(height: 18)
@@ -71,11 +80,59 @@ struct TransferRowView: View {
             }
         }
         .frame(height: 22)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 
     private var statusStyle: AnyShapeStyle {
         guard row.state == .failed else { return AnyShapeStyle(.secondary) }
         return selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.red)
+    }
+}
+
+/// The state's one action (pause, resume, retry, share or stop sharing) and Show in Finder.
+private struct RowButtons: View {
+    let row: TransferRow
+    let size: CGFloat
+    let selected: Bool
+    @Binding var hint: String?
+    @Environment(\.appModel) private var model
+    @Environment(\.windowState) private var ui
+
+    private var control: (symbol: String, label: String, action: TransferAction)? {
+        switch row.state {
+        case .downloading, .queued: ("pause.circle.fill", "Pause", .pause)
+        case .paused: ("play.circle.fill", "Resume", .resume)
+        case .failed: ("arrow.clockwise.circle.fill", "Retry", .retry)
+        case .seeding: ("pause.circle.fill", "Stop Sharing", .stopSharing)
+        case .finished: ("arrow.up.circle", "Share", .share)
+        case .missing, .unknown: nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if let control {
+                button(control.symbol, control.label) { model.apply(control.action, to: [row.id]) }
+                    .disabled(!model.can(control.action, [row.id]))
+            }
+            button("magnifyingglass.circle.fill", "Show in Finder") { ui.reveal(row, model) }
+        }
+        .onDisappear { hint = nil }
+    }
+
+    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size))
+                .frame(width: size + 2, height: size + 2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
+        .help(label)
+        .accessibilityLabel("\(label) \(row.name)")
+        .onHover { hint = $0 ? label : (hint == label ? nil : hint) }
     }
 }
 

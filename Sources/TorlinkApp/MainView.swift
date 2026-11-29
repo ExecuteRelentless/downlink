@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import TorlinkKit
 
@@ -31,6 +32,7 @@ struct MainView: View {
             // A hidden filter must not keep hiding rows.
             if !shown { (ui.filter, ui.filterText) = (.all, "") }
         }
+        .quickLookPreview($ui.quickLookURL)
         .sheet(item: $ui.addSheet) { AddMagnetSheet(prefill: $0.prefill) }
         .alert(
             ui.pendingRemoval?.prompt.title ?? "",

@@ -26,6 +26,48 @@ struct TransferCommands: Commands {
             Button("Find Torrents…") { openWindow(id: "search") }
                 .keyboardShortcut("f")
                 .disabled(!running)
+            Divider()
+            Button("Quick Look") { ui.toggleQuickLook(ui.selection, model) }
+                .keyboardShortcut("y")
+                .disabled(ui.quickLookURL == nil && ui.quickLookTarget(ui.selection, model) == nil)
+            Button("Copy Magnet Link") { ui.copyMagnets(ui.selection, model) }
+                .disabled(ui.selection.isEmpty)
+        }
+        CommandMenu("Transfers") {
+            Button("Pause Selected") { model.apply(.pause, to: ui.selection) }
+                .keyboardShortcut(".")
+                .disabled(!model.can(.pause, ui.selection))
+            Button("Resume Selected") { model.apply(.resume, to: ui.selection) }
+                .keyboardShortcut("/")
+                .disabled(!model.can(.resume, ui.selection))
+            Divider()
+            Button("Share") { model.apply(.share, to: ui.selection) }
+                .disabled(!model.can(.share, ui.selection))
+            Button("Stop Sharing") { model.apply(.stopSharing, to: ui.selection) }
+                .disabled(!model.can(.stopSharing, ui.selection))
+            Divider()
+            // No bare ⌫ here: a menu key equivalent would take Delete away from text fields.
+            // ⌫ removes through the list's delete command instead.
+            Button("Remove From List") { ui.requestRemoval(of: ui.selection, deleteFiles: false, model) }
+                .disabled(ui.selection.isEmpty)
+            Button("Remove and Delete Files…") { ui.requestRemoval(of: ui.selection, deleteFiles: true, model) }
+                .keyboardShortcut(.delete, modifiers: [.command, .option])
+                .disabled(ui.selection.isEmpty)
+            Button("Remove All Finished From List") { ui.remove(finishedIds, deleteFiles: false, model) }
+                .disabled(finishedIds.isEmpty)
+            Divider()
+            Button("Show in Finder") { ui.selectedRows(model).forEach { ui.reveal($0, model) } }
+                .keyboardShortcut("r")
+                .disabled(ui.selection.isEmpty)
+            Divider()
+            Button("Pause All") { model.apply(.pause, to: allIds) }
+                .keyboardShortcut(".", modifiers: [.command, .option])
+                .disabled(!model.can(.pause, allIds))
+            Button("Resume All") { model.apply(.resume, to: allIds) }
+                .keyboardShortcut("/", modifiers: [.command, .option])
+                .disabled(!model.can(.resume, allIds))
+            Button("Stop All Sharing") { model.stopAllSharing() }
+                .disabled(model.sharingCount == 0)
         }
         CommandGroup(before: .toolbar) {
             Toggle("Compact View", isOn: $compact)
@@ -59,10 +101,64 @@ struct TransferCommands: Commands {
         }
     }
 
+    private var allIds: Set<String> { Set(model.transfers.map(\.id)) }
+
+    /// Finished and missing items: nothing is moving, so nothing to confirm.
+    private var finishedIds: Set<String> {
+        Set(model.transfers.filter { $0.state == .finished || $0.state == .missing }.map(\.id))
+    }
+
     private func stepFilter(_ step: Int) {
         let all = TransferFilter.allCases
         let index = all.firstIndex(of: ui.filter) ?? 0
         ui.filter = all[(index + step + all.count) % all.count]
         showFilterBar = true
+    }
+}
+
+extension TransferAction {
+    var title: String {
+        switch self {
+        case .pause: "Pause"
+        case .resume: "Resume"
+        case .retry: "Retry"
+        case .share: "Share"
+        case .stopSharing: "Stop Sharing"
+        case .remove: "Remove From List"
+        case .delete: "Remove and Delete Files…"
+        }
+    }
+}
+
+/// Right-click on rows (`ids`) or, with no ids, on the empty part of the list.
+struct TransferContextMenu: View {
+    let ids: Set<String>
+    let model: AppModel
+    let ui: MainWindowState
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if ids.isEmpty {
+            Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }
+            Button("Open Magnet Link…") { ui.openMagnetSheet() }
+            Button("Find Torrents…") { openWindow(id: "search") }
+        } else {
+            let rows = model.transfers.filter { ids.contains($0.id) }
+            ForEach([TransferAction.pause, .resume, .retry, .share, .stopSharing].filter { model.can($0, ids) }, id: \.self) { action in
+                Button(action.title) { model.apply(action, to: ids) }
+            }
+            Divider()
+            Button("Open") { rows.first.map { ui.open($0, model) } }
+                .disabled(!(rows.count == 1 && MainWindowState.isOpenable(rows[0])))
+            Button("Show in Finder") { rows.forEach { ui.reveal($0, model) } }
+            Button("Quick Look") { ui.toggleQuickLook(ids, model) }
+                .disabled(ui.quickLookTarget(ids, model) == nil)
+            Divider()
+            Button("Copy Magnet Link") { ui.copyMagnets(ids, model) }
+            Button("Copy Info Hash") { ui.copy(rows.map(\.id)) }
+            Divider()
+            Button("Remove From List") { ui.requestRemoval(of: ids, deleteFiles: false, model) }
+            Button("Remove and Delete Files…") { ui.requestRemoval(of: ids, deleteFiles: true, model) }
+        }
     }
 }
