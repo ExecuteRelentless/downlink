@@ -6,11 +6,21 @@ import UniformTypeIdentifiers
 /// One transfer. Normal rows are 62 pt with four lines; compact rows are 22 pt.
 struct TransferRowView: View {
     let row: TransferRow
+    let compact: Bool
     @Environment(\.backgroundProminence) private var prominence
 
     private var selected: Bool { prominence == .increased }
 
     var body: some View {
+        Group {
+            if compact { compactBody } else { normalBody }
+        }
+        .monospacedDigit()
+        .help(row.name)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var normalBody: some View {
         HStack(alignment: .center, spacing: 10) {
             FileIcon(name: row.name, size: 36, caution: row.state.hasCaution)
             VStack(alignment: .leading, spacing: 1) {
@@ -29,11 +39,38 @@ struct TransferRowView: View {
                     .foregroundStyle(statusStyle)
                     .lineLimit(1)
             }
-            .monospacedDigit()
         }
         .frame(height: 62)
-        .help(row.name)
-        .accessibilityElement(children: .combine)
+    }
+
+    /// The bar runs behind the name and status, the state colour at 30%.
+    private var compactBody: some View {
+        HStack(spacing: 6) {
+            FileIcon(name: row.name, size: 16, caution: row.state.hasCaution)
+            HStack(spacing: 8) {
+                Text(row.name)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(TransferText.compactStatus(row))
+                    .font(.system(size: 11))
+                    .foregroundStyle(statusStyle)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 18)
+            .background(alignment: .leading) {
+                GeometryReader { geo in
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(selected ? Color.white.opacity(0.25) : row.state.barColor.opacity(0.3))
+                        .frame(width: geo.size.width * min(max(row.barFraction, 0), 1))
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(height: 22)
     }
 
     private var statusStyle: AnyShapeStyle {

@@ -8,6 +8,7 @@ struct TransferListView: View {
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("compactRows") private var compact = false
 
     var body: some View {
         @Bindable var ui = ui
@@ -26,13 +27,13 @@ struct TransferListView: View {
             } else {
                 List(selection: $ui.selection) {
                     ForEach(rows) { row in
-                        TransferRowView(row: row)
+                        TransferRowView(row: row, compact: compact)
                             .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                     }
                 }
                 .listStyle(.inset)
-                .alternatingRowBackgrounds(.enabled)
-                .environment(\.defaultMinListRowHeight, 62)
+                .alternatingRowBackgrounds(compact ? .disabled : .enabled)
+                .environment(\.defaultMinListRowHeight, compact ? 22 : 62)
             }
         }
         .onChange(of: rows.map(\.id)) { _, visible in

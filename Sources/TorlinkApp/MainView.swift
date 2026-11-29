@@ -6,21 +6,30 @@ struct MainView: View {
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
     @AppStorage("showStatusBar") private var showStatusBar = true
+    @AppStorage("showFilterBar") private var showFilterBar = true
+    @AppStorage("sortKey") private var sortKey = TransferSort.queueOrder.rawValue
+    @AppStorage("sortReversed") private var sortReversed = false
     @State private var dropTargeted = false
 
     private var rows: [TransferRow] {
-        TransferQuery.apply(model.transfers, filter: ui.filter, text: ui.filterText, sort: .queueOrder, reversed: false)
+        TransferQuery.apply(model.transfers, filter: ui.filter, text: ui.filterText,
+                       sort: TransferSort(rawValue: sortKey) ?? .queueOrder, reversed: sortReversed)
     }
 
     var body: some View {
         @Bindable var ui = ui
         let rows = rows
         VStack(spacing: 0) {
+            if showFilterBar { FilterBar() }
             Banners()
             TransferListView(rows: rows)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             NoticeBar()
             if showStatusBar { StatusBar(shown: rows.count) }
+        }
+        .onChange(of: showFilterBar) { _, shown in
+            // A hidden filter must not keep hiding rows.
+            if !shown { (ui.filter, ui.filterText) = (.all, "") }
         }
         .sheet(item: $ui.addSheet) { AddMagnetSheet(prefill: $0.prefill) }
         .alert(
