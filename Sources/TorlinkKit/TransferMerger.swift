@@ -14,7 +14,7 @@ public struct DownloadRow: Identifiable, Equatable, Sendable {
     public var magnet: String?
 
     public var fraction: Double { Double(progress) / 100 }
-    public var isActive: Bool { status == .downloading || status == .queued }
+    public var isActive: Bool { status.isActive }
 
     /// "42% of 1.20 GB · 3.1 MB/s · 11 peers · 4m left", or the state it is waiting in.
     public var detail: String {
@@ -27,7 +27,7 @@ public struct DownloadRow: Identifiable, Equatable, Sendable {
         default:
             var parts = [amount]
             if speed > 0 { parts.append(Format.speed(speed)) }
-            parts.append(peers == 1 ? "1 peer" : "\(peers) peers")
+            parts.append(Format.peers(peers))
             if let eta { parts.append("\(Format.eta(eta)) left") }
             return parts.joined(separator: " · ")
         }

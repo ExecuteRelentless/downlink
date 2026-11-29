@@ -67,12 +67,11 @@ struct SetupView: View {
     }
 
     private var commands: [String] {
-        let install = "npm install -g torlnk --ignore-scripts"
+        let install = TorlinkUpdater.manualCommand
         switch status {
         case .nodeMissing: return ["brew install node", install]
         case .nodeTooOld: return ["brew upgrade node"]
-        case .torlnkMissing: return [install]
-        case .torlnkTooOld: return ["npm install -g torlnk@latest --ignore-scripts"]
+        case .torlnkMissing, .torlnkTooOld: return [install]
         case .ready: return []
         }
     }

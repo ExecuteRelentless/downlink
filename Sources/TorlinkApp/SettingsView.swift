@@ -4,7 +4,6 @@ import TorlinkKit
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var folderVersion = 0
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
@@ -12,12 +11,9 @@ struct SettingsView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.directoryURL = model.settings.downloadDir
+        panel.directoryURL = model.downloadDir
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task {
-            await model.setDownloadDir(url)
-            folderVersion += 1
-        }
+        Task { await model.setDownloadDir(url) }
     }
 
     var body: some View {
@@ -25,7 +21,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Downloads folder") {
                     HStack(spacing: 8) {
-                        Text(model.settings.downloadDir.path(percentEncoded: false).replacingOccurrences(
+                        Text(model.downloadDir.path(percentEncoded: false).replacingOccurrences(
                             of: FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false), with: "~/"))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -48,7 +44,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .id(folderVersion)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
     }

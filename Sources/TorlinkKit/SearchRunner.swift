@@ -3,6 +3,16 @@ import Foundation
 public enum SearchCategory: String, CaseIterable, Sendable, Identifiable {
     case all, movies, tv, anime, games
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .movies: "Movies"
+        case .tv: "TV"
+        case .anime: "Anime"
+        case .games: "Games"
+        }
+    }
 }
 
 public enum SearchError: Error, Equatable {
@@ -46,16 +56,12 @@ public actor SearchRunner {
         current = nil
         // Exit 1 still prints a valid document: it means every source failed.
         if let doc = try? SearchDocument.decode(result.stdout) { return doc }
-        throw SearchError.failed(exitCode: result.exitCode, stderrTail: Self.tail(result.stderrText))
+        throw SearchError.failed(exitCode: result.exitCode, stderrTail: result.outputTail)
     }
 
     public func cancel() {
         generation += 1
         current?.cancel()
         current = nil
-    }
-
-    static func tail(_ text: String, lines: Int = 20) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
     }
 }

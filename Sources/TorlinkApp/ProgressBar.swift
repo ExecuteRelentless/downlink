@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// The "…" menu at the end of a list row; the same items also form its context menu.
+struct RowActionsMenu<Items: View>: View {
+    let name: String
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("More actions for \(name)")
+    }
+}
+
 /// A thin determinate bar. The fill eases between torlink's whole-percent steps so a large
 /// file doesn't look frozen between them; with Reduce Motion it jumps.
 struct ProgressBar: View {

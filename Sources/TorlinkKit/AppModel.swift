@@ -19,6 +19,7 @@ public enum UpdatePhase: Equatable, Sendable {
     case running
     case failed(stderrTail: String)
     case manual(command: String)
+    case managedByNix
 }
 
 public enum SearchPhase: Equatable, Sendable {
@@ -36,6 +37,8 @@ public final class AppModel {
     public let settings: Settings
 
     public private(set) var toolPhase: ToolPhase = .locating
+    /// Where new downloads go (Settings). Observable, unlike `settings`.
+    public private(set) var downloadDir: URL
     public private(set) var enginePhase: EnginePhase = .stopped
     /// torlink restored everything paused after a crashed start.
     public var showRecoveredBanner = false
@@ -71,6 +74,8 @@ public final class AppModel {
     @ObservationIgnored private var engineEvents: Task<Void, Never>?
     @ObservationIgnored private(set) var api: TorlinkAPI?
     @ObservationIgnored private var restartedAutomatically = false
+    /// Bumped by every engine start; a start that finds it changed gives up its engine.
+    @ObservationIgnored private var engineGeneration = 0
     @ObservationIgnored private let stateReader: StateFileReader
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lastPoll: ContinuousClock.Instant?
@@ -80,9 +85,11 @@ public final class AppModel {
     @ObservationIgnored private var completing: [String: DownloadRow] = [:]
 
     public init(environment: AppEnvironment, defaults: UserDefaults = .standard) {
+        let settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
         self.environment = environment
-        self.settings = Settings(defaults: defaults, defaultDownloadDir: environment.defaultDownloadDir)
+        self.settings = settings
         self.stateReader = StateFileReader(stateDir: environment.engineStateDir)
+        self.downloadDir = settings.downloadDir
     }
 
     // MARK: Tools
@@ -92,12 +99,13 @@ public final class AppModel {
         let status = await ToolLocator.locate(
             home: environment.home, systemDirs: environment.systemDirs, override: settings.torlnkOverride)
         guard case .ready(let tools) = status else {
+            await stopEngine()
             toolPhase = .setup(status)
             return
         }
         toolPhase = .ready(tools)
         Task { await checkForUpdateIfDue(tools) }
-        searchRunner = SearchRunner(torlnk: tools.torlnk, environment: tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir))
+        searchRunner = SearchRunner(torlnk: tools.torlnk, environment: childEnvironment(tools))
         await startEngine(tools)
     }
 
@@ -137,28 +145,41 @@ public final class AppModel {
             updatePhase = .failed(stderrTail: tail)
         case .manual(let command):
             updatePhase = .manual(command: command)
+        case .managedByNix:
+            updatePhase = .managedByNix
         }
     }
 
     // MARK: Engine
 
+    private func childEnvironment(_ tools: Tools) -> [String: String] {
+        tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir)
+    }
+
     private func startEngine(_ tools: Tools) async {
+        engineGeneration += 1
+        let generation = engineGeneration
         await stopEngine()
+        guard generation == engineGeneration else { return }
         enginePhase = .starting
         let engine = EngineProcess(config: EngineConfig(
             torlnk: tools.torlnk,
-            environment: tools.childEnvironment(home: environment.home, stateDir: environment.engineStateDir),
-            downloadDir: settings.downloadDir,
+            environment: childEnvironment(tools),
+            downloadDir: downloadDir,
             pidFile: environment.pidFile))
         self.engine = engine
         engineEvents = Task { [weak self] in
             for await event in engine.events { self?.handle(event, from: engine) }
         }
         do {
-            api = TorlinkAPI(endpoint: try await engine.start())
+            let endpoint = try await engine.start()
+            // A Restart, folder change or update started another engine meanwhile.
+            guard generation == engineGeneration else { _ = await engine.stop(); return }
+            api = TorlinkAPI(endpoint: endpoint)
             enginePhase = .running
             refreshSoon()
         } catch {
+            guard generation == engineGeneration else { return }
             enginePhase = .failed(
                 message: "The download engine didn't start.", stderrTail: await engine.stderrTail)
         }
@@ -184,8 +205,9 @@ public final class AppModel {
     /// Settings' folder: new downloads go there. Restarts the engine; items already in the
     /// list keep the folder they were added with.
     public func setDownloadDir(_ url: URL) async {
-        guard url != settings.downloadDir else { return }
+        guard url != downloadDir else { return }
         settings.downloadDir = url
+        downloadDir = url
         await restartEngine()
     }
 
@@ -202,9 +224,10 @@ public final class AppModel {
         engineEvents?.cancel()
         engineEvents = nil
         api = nil
-        if let engine { _ = await engine.stop() }
+        let old = engine
         engine = nil
         enginePhase = .stopped
+        if let old { _ = await old.stop() }
     }
 
     /// Quit: close the pipe so serve flushes its state and exits (downloads resume next launch).
@@ -296,8 +319,20 @@ public final class AppModel {
         add(id: nil) { api, seedTime in try await api.add(torrent: data, seedTime: seedTime) }
     }
 
-    /// The seed limit every add carries: "1s" unless the user keeps sharing.
-    var addSeedTime: String? { settings.keepSharing ? nil : "1s" }
+    /// The limit that stops sharing as soon as torlink's reaper looks (about every 30 s).
+    static let stopSharingSoon = "1s"
+
+    /// The seed limit every add carries, unless the user keeps sharing.
+    var addSeedTime: String? { settings.keepSharing ? nil : Self.stopSharingSoon }
+
+    /// Runs one user action against the engine, says what went wrong, then polls.
+    private func perform(_ work: @escaping @MainActor (TorlinkAPI) async throws -> Void) {
+        guard let api else { notice = "The download engine isn't running."; return }
+        Task {
+            do { try await work(api) } catch { notice = Self.describe(error) }
+            refreshSoon()
+        }
+    }
 
     public func download(_ result: SearchResult) {
         if result.sizeBytes > 0 { knownSizes[result.id] = result.sizeBytes }
@@ -305,18 +340,17 @@ public final class AppModel {
     }
 
     /// Adds `perform`'s torrent, marking `id` (when known up front) as added straight away.
-    func add(id: String?, _ perform: @escaping @Sendable (TorlinkAPI, String?) async throws -> AddOutcome) {
-        guard let api else { notice = "The download engine isn't running."; return }
+    func add(id: String?, _ send: @escaping @Sendable (TorlinkAPI, String?) async throws -> AddOutcome) {
+        guard api != nil else { notice = "The download engine isn't running."; return }
         if let id { pendingIds.insert(id) }
         let seedTime = addSeedTime
-        Task {
+        perform { [weak self] api in
             do {
-                if try await perform(api, seedTime) == .duplicate { notice = "Already in your list" }
+                if try await send(api, seedTime) == .duplicate { self?.notice = "Already in your list" }
             } catch {
-                if let id { pendingIds.remove(id) }
-                notice = Self.describe(error)
+                if let id { self?.pendingIds.remove(id) }
+                throw error
             }
-            refreshSoon()
         }
     }
 
@@ -330,25 +364,16 @@ public final class AppModel {
     /// torlink has no retry action and re-adding a failed id is a duplicate, so retry is
     /// remove followed by add with the magnet from queue.json.
     public func retry(_ row: DownloadRow) {
-        guard let api, let magnet = row.magnet else { return }
+        guard let magnet = row.magnet else { return }
         let seedTime = addSeedTime
-        Task {
-            do {
-                try await api.control(id: row.id, action: .remove)
-                try await api.add(magnet: magnet, seedTime: seedTime)
-            } catch {
-                notice = Self.describe(error)
-            }
-            refreshSoon()
+        perform { api in
+            try await api.control(id: row.id, action: .remove)
+            try await api.add(magnet: magnet, seedTime: seedTime)
         }
     }
 
     func control(_ id: String, _ action: ControlAction) {
-        guard let api else { return }
-        Task {
-            do { try await api.control(id: id, action: action) } catch { notice = Self.describe(error) }
-            refreshSoon()
-        }
+        perform { api in try await api.control(id: id, action: action) }
     }
 
     // MARK: Sharing
@@ -358,15 +383,9 @@ public final class AppModel {
     /// Manual share of a finished item: clear any "1s" limit first (seedTime 0 = never stop),
     /// or the seed reaper would stop it again within 30 s.
     public func share(_ id: String) {
-        guard let api else { return }
-        Task {
-            do {
-                try await api.setSeedTime(id: id, .never)
-                try await api.control(id: id, action: .startSeed)
-            } catch {
-                notice = Self.describe(error)
-            }
-            refreshSoon()
+        perform { api in
+            try await api.setSeedTime(id: id, .never)
+            try await api.control(id: id, action: .startSeed)
         }
     }
 
@@ -378,21 +397,25 @@ public final class AppModel {
     /// sharing within about 30 s of finishing. On: in-flight downloads have the limit cleared.
     public func setKeepSharing(_ keep: Bool) {
         settings.keepSharing = keep
-        guard let api else { return }
+        guard api != nil else { return }
         let ids = downloads.map(\.id)
-        Task {
-            for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after("1s")) }
-            refreshSoon()
+        perform { api in
+            for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after(Self.stopSharingSoon)) }
         }
+    }
+
+    /// The folder a finished item was downloaded into.
+    public func folder(for row: FinishedRow) -> URL {
+        row.dir.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? downloadDir
     }
 
     /// Where a finished item's data is, or `.missing`.
     public func locate(_ row: FinishedRow) -> FinishedItem {
-        FinishedItemLocator.resolve(dir: row.dir ?? settings.downloadDir.path, name: row.name)
+        FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name)
     }
 
     public func exists(_ row: FinishedRow) -> Bool {
-        FinishedItemLocator.path(dir: row.dir ?? settings.downloadDir.path, name: row.name) != nil
+        FinishedItemLocator.path(dir: folder(for: row).path, name: row.name) != nil
     }
 
     static func describe(_ error: Error) -> String {

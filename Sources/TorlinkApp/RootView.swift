@@ -50,7 +50,7 @@ struct RootView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let version = model.untestedTorlnk {
-                Text("torlink \(version.description) is newer than this app was tested with. Most things should work.")
+                Text("Untested torlink version \(version.description): newer than this app was built for. It still runs; report anything odd.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)

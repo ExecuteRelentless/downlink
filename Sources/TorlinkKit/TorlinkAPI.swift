@@ -82,17 +82,20 @@ public struct TorlinkAPI: Sendable {
     /// `seedTime` is a duration ("1s") for this torrent's own seed limit, or nil to inherit.
     @discardableResult
     public func add(magnet: String, seedTime: String?) async throws -> AddOutcome {
-        var body: [String: Any] = ["magnet": magnet]
-        if let seedTime { body["seedTime"] = seedTime }
-        return try outcome(try await send("POST", "/add", json: body))
+        try await add(["magnet": magnet], seedTime: seedTime)
     }
 
     /// Posts the .torrent's bytes as base64; serve never reads local paths from a caller.
     @discardableResult
     public func add(torrent: Data, seedTime: String?) async throws -> AddOutcome {
-        var body: [String: Any] = ["torrent": torrent.base64EncodedString()]
+        try await add(["torrent": torrent.base64EncodedString()], seedTime: seedTime)
+    }
+
+    private func add(_ body: [String: Any], seedTime: String?) async throws -> AddOutcome {
+        var body = body
         if let seedTime { body["seedTime"] = seedTime }
-        return try outcome(try await send("POST", "/add", json: body))
+        let object = try JSONSerialization.jsonObject(with: try await send("POST", "/add", json: body)) as? [String: Any]
+        return (object?["outcome"] as? String).flatMap(AddOutcome.init(rawValue:)) ?? .added
     }
 
     public func control(id: String, action: ControlAction) async throws {
@@ -103,18 +106,13 @@ public struct TorlinkAPI: Sendable {
         _ = try await send("POST", "/control", json: ["id": id, "action": "seed-time", "seedTime": limit.json])
     }
 
-    private func outcome(_ data: Data) throws -> AddOutcome {
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (object?["outcome"] as? String).flatMap(AddOutcome.init(rawValue:)) ?? .added
-    }
-
     func send(
-        _ method: String, _ path: String, json: [String: Any]? = nil, authorized: Bool = true, timeout: TimeInterval = 10
+        _ method: String, _ path: String, json: [String: Any]? = nil, timeout: TimeInterval = 10
     ) async throws -> Data {
         var request = URLRequest(url: endpoint.baseURL.appendingPathComponent(String(path.dropFirst())))
         request.httpMethod = method
         request.timeoutInterval = timeout
-        if authorized { request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization") }
+        request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)

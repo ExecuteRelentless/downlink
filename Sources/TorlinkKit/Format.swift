@@ -18,6 +18,8 @@ public enum Format {
         return String(format: n < 10 && i > 0 ? "%.1f %@" : "%.0f %@", n, units[i])
     }
 
+    public static func peers(_ n: Int) -> String { n == 1 ? "1 peer" : "\(n) peers" }
+
     public static func count(_ n: Int) -> String {
         guard n > 0 else { return "0" }
         if n < 10_000 { return String(n) }

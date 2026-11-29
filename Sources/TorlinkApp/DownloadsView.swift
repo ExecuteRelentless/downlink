@@ -89,15 +89,7 @@ struct DownloadRowView: View {
             }
             .frame(minWidth: 28)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25).delay(0.35), value: row.status)
-            Menu {
-                rowMenu
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More actions for \(row.name)")
+            RowActionsMenu(name: row.name) { rowMenu }
             .disabled(row.status == .completed)
         }
         .padding(.vertical, 8)

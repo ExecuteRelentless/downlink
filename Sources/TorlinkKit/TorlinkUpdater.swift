@@ -38,8 +38,10 @@ public enum UpdateCheck {
 public enum UpdateOutcome: Equatable, Sendable {
     case updated
     case failed(stderrTail: String)
-    /// The global prefix isn't ours to write (root-owned, nix): show this to copy instead.
+    /// The global prefix isn't writable (root-owned /usr/local): show this to copy instead.
     case manual(command: String)
+    /// torlnk came from Nix, which npm must not touch.
+    case managedByNix
 }
 
 /// Updates torlnk with the npm beside its node. `--ignore-scripts` because a plain
@@ -48,6 +50,8 @@ public enum UpdateOutcome: Equatable, Sendable {
 public struct TorlinkUpdater: Sendable {
     public static let installArguments = ["install", "-g", "torlnk@latest", "--ignore-scripts"]
     public static var manualCommand: String { (["npm"] + installArguments).joined(separator: " ") }
+    /// For a prefix the user can't write without admin rights; they run it themselves.
+    public static var adminCommand: String { "sudo " + manualCommand }
 
     let tools: Tools
     let extraEnvironment: [String: String]
@@ -61,17 +65,20 @@ public struct TorlinkUpdater: Sendable {
         guard let prefix = try? await npm(["prefix", "-g"]), prefix.exitCode == 0 else {
             return .manual(command: Self.manualCommand)
         }
-        let modules = URL(fileURLWithPath: prefix.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines))
-            .appendingPathComponent("lib/node_modules")
-        guard !modules.path.hasPrefix("/nix/"), FileManager.default.isWritableFile(atPath: modules.path) else {
-            return .manual(command: Self.manualCommand)
+        let prefixPath = prefix.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if prefixPath.hasPrefix("/nix/") || tools.torlnk.resolvingSymlinksInPath().path.hasPrefix("/nix/") {
+            return .managedByNix
+        }
+        let modules = URL(fileURLWithPath: prefixPath).appendingPathComponent("lib/node_modules")
+        guard FileManager.default.isWritableFile(atPath: modules.path) else {
+            return .manual(command: Self.adminCommand)
         }
 
         guard let install = try? await npm(Self.installArguments, timeout: .seconds(300)) else {
             return .failed(stderrTail: "npm could not be started.")
         }
         guard install.exitCode == 0 else {
-            return .failed(stderrTail: SearchRunner.tail(install.stderrText.isEmpty ? install.stdoutText : install.stderrText))
+            return .failed(stderrTail: install.outputTail)
         }
 
         if let root = try? await npm(["root", "-g"]), root.exitCode == 0 {

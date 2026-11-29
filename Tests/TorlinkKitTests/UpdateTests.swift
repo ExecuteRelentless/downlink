@@ -88,7 +88,15 @@ import TorlinkKit
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: modules.path) }
 
         let outcome = await TorlinkUpdater(tools: tools).update()
-        #expect(outcome == .manual(command: "npm install -g torlnk@latest --ignore-scripts"))
+        #expect(outcome == .manual(command: "sudo npm install -g torlnk@latest --ignore-scripts"))
         #expect(try calls().map(\.args) == ["prefix -g"])
+    }
+
+    @Test func aNixInstallIsLeftToNix() async throws {
+        let nixNpm = try dir.file("nix/bin/npm", "#!/bin/sh\necho /nix/store/abc-nodejs-22\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: nixNpm.path)
+        let node = try dir.executable("nix/bin/node", printing: "v22.15.0")
+        let nixTools = Tools(torlnk: tools.torlnk, node: node, torlnkVersion: SemVer(1, 11, 1), nodeVersion: SemVer(22, 15, 0))
+        #expect(await TorlinkUpdater(tools: nixTools).update() == .managedByNix)
     }
 }

@@ -64,15 +64,7 @@ private struct FinishedRowView: View {
             }
             .help("Show in Finder")
             sharingToggle
-            Menu {
-                rowMenu
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More actions for \(row.name)")
+            RowActionsMenu(name: row.name) { rowMenu }
         }
         .padding(.vertical, 6)
         .contextMenu { rowMenu }
@@ -87,7 +79,7 @@ private struct FinishedRowView: View {
         if missing {
             Text("Files not found").foregroundStyle(.orange)
         } else if case .sharing(let peers, let uploaded, _) = row.sharing {
-            Text("Sharing · \(peers == 1 ? "1 peer" : "\(peers) peers") · \(Format.bytes(uploaded)) sent this session")
+            Text("Sharing · \(Format.peers(peers)) · \(Format.bytes(uploaded)) sent this session")
                 .foregroundStyle(Color.torlink)
         } else {
             Text("Not sharing").foregroundStyle(.secondary)
@@ -123,7 +115,7 @@ private struct FinishedRowView: View {
         case .file(let url), .folder(let url, _):
             NSWorkspace.shared.activateFileViewerSelecting([url])
         case .missing:
-            let dir = URL(fileURLWithPath: row.dir ?? model.settings.downloadDir.path, isDirectory: true)
+            let dir = model.folder(for: row)
             NSWorkspace.shared.open(dir)
         }
     }

@@ -55,15 +55,12 @@ public enum ToolLocator {
     ) async -> ToolStatus {
         let dirs = systemDirs + homeDirs(home)
         var torlnk = override.flatMap(executable) ?? dirs.lazy.compactMap { executable($0.appendingPathComponent("torlnk")) }.first
-        var node = torlnk.flatMap { executable($0.deletingLastPathComponent().appendingPathComponent("node")) }
-            ?? dirs.lazy.compactMap { executable($0.appendingPathComponent("node")) }.first
+        var node = torlnk.flatMap(nodeBeside) ?? dirs.lazy.compactMap { executable($0.appendingPathComponent("node")) }.first
 
         if torlnk == nil || node == nil, let shellProbe {
             let probed = await shellProbe()
             torlnk = torlnk ?? probed.torlnk.map(URL.init(fileURLWithPath:)).flatMap(executable)
-            node = node
-                ?? torlnk.flatMap { executable($0.deletingLastPathComponent().appendingPathComponent("node")) }
-                ?? probed.node.map(URL.init(fileURLWithPath:)).flatMap(executable)
+            node = node ?? torlnk.flatMap(nodeBeside) ?? probed.node.map(URL.init(fileURLWithPath:)).flatMap(executable)
         }
 
         guard let node else { return .nodeMissing }
@@ -91,6 +88,10 @@ public enum ToolLocator {
             .compactMap { name in SemVer(parsing: name).map { (name, $0) } }
             .sorted { $0.1 > $1.1 }
             .map { parent.appendingPathComponent($0.0).appendingPathComponent(inner) }
+    }
+
+    static func nodeBeside(_ torlnk: URL) -> URL? {
+        executable(torlnk.deletingLastPathComponent().appendingPathComponent("node"))
     }
 
     static func executable(_ url: URL) -> URL? {

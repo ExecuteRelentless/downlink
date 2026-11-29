@@ -8,6 +8,12 @@ public struct ProcessResult: Sendable {
 
     public var stdoutText: String { String(decoding: stdout, as: UTF8.self) }
     public var stderrText: String { String(decoding: stderr, as: UTF8.self) }
+
+    /// The last 20 lines of stderr (stdout when stderr is empty), for error screens.
+    public var outputTail: String {
+        let text = stderrText.isEmpty ? stdoutText : stderrText
+        return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(20).joined(separator: "\n")
+    }
 }
 
 /// Runs a child process to completion. stdout and stderr are drained concurrently so a
@@ -91,8 +97,8 @@ final class ChildHandle: @unchecked Sendable {
 final class ExitSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var status: Int32?
-    private var waiters: [CheckedContinuation<Int32, Never>] = []
     private var _onFire: (@Sendable (Int32) -> Void)?
+    private var waiters: [ResumeOnce] = []
 
     /// Called once with the exit code; immediately if the signal already fired.
     var onFire: (@Sendable (Int32) -> Void)? {
@@ -107,36 +113,53 @@ final class ExitSignal: @unchecked Sendable {
     }
 
     func fire(_ code: Int32) {
-        let (pending, callback): ([CheckedContinuation<Int32, Never>], (@Sendable (Int32) -> Void)?) = lock.withLock {
+        let (pending, callback) = lock.withLock {
             status = code
             defer { waiters = [] }
             return (waiters, _onFire)
         }
-        pending.forEach { $0.resume(returning: code) }
+        pending.forEach { $0.resume(code) }
         callback?(code)
     }
 
-    /// The exit code, or nil if the process is still running after `timeout`.
-    func wait(timeout: Duration) async -> Int32? {
-        await withTaskGroup(of: Int32?.self) { group in
-            group.addTask { await self.wait() }
-            group.addTask { try? await Task.sleep(for: timeout); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+    func wait() async -> Int32 {
+        await wait(timeout: nil) ?? -1  // nil only comes from a timeout, and there is none
     }
 
-    func wait() async -> Int32 {
-        await withCheckedContinuation { continuation in
-            let done: Int32? = lock.withLock {
+    /// The exit code, or nil if the process is still running after `timeout`. Either the
+    /// exit or the timer resumes the caller, whichever comes first.
+    func wait(timeout: Duration?) async -> Int32? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
+            let once = ResumeOnce(continuation)
+            let fired: Int32? = lock.withLock {
                 if let status { return status }
-                waiters.append(continuation)
+                waiters.append(once)
                 return nil
             }
-            if let done { continuation.resume(returning: done) }
+            if let fired { return once.resume(fired) }
+            guard let timeout else { return }
+            Task {
+                try? await Task.sleep(for: timeout)
+                once.resume(nil)
+            }
         }
     }
 
     var hasFired: Bool { lock.withLock { status != nil } }
+}
+
+/// A continuation that tolerates being resumed more than once; only the first wins.
+final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Int32?, Never>?
+
+    init(_ continuation: CheckedContinuation<Int32?, Never>) { self.continuation = continuation }
+
+    func resume(_ value: Int32?) {
+        let pending: CheckedContinuation<Int32?, Never>? = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(returning: value)
+    }
 }

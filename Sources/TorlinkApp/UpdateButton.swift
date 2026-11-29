@@ -39,9 +39,12 @@ struct UpdateButton: View {
                     .frame(height: 110)
                     Button("Try Again") { Task { await model.runUpdate() } }
                 case .manual(let command):
-                    Text("Torlink can't write to the folder torlink is installed in. Run this in Terminal, then reopen Torlink:")
+                    Text("torlink is installed in a folder that needs an administrator to change. Run this in Terminal, then reopen Torlink:")
                         .fixedSize(horizontal: false, vertical: true)
                     CopyableCommand(command: command)
+                case .managedByNix:
+                    Text("torlink was installed with Nix. Update it the way you installed it, then reopen Torlink.")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .font(.callout)

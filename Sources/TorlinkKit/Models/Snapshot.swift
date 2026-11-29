@@ -28,6 +28,9 @@ public struct Snapshot: Decodable, Sendable, Equatable {
 
 public enum DownloadStatus: String, Sendable, Equatable {
     case downloading, queued, paused, completed, failed, unknown
+
+    /// Running now or about to: the states that keep polling fast and make quitting ask.
+    public var isActive: Bool { self == .downloading || self == .queued }
 }
 
 public enum SeedStatus: String, Sendable, Equatable {

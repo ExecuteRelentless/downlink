@@ -64,7 +64,6 @@ public actor EngineProcess {
         log.onRecovered = { [eventSink] in eventSink.yield(.recoveredPaused) }
     }
 
-    public var endpoint: Endpoint? { running?.endpoint }
     public var stderrTail: String { log.tail }
 
     /// serve's own pid, as the wrapper recorded it.

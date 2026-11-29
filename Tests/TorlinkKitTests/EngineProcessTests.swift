@@ -25,6 +25,21 @@ struct EngineProcessTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func stopFallsBackToSigkillWhenServeCannotExit() async throws {
+        let sandbox = try await EngineSandbox.make()
+        let engine = sandbox.engine()
+        _ = try await engine.start()
+        let pid = try #require(await engine.enginePid)
+        defer { kill(pid, SIGKILL) }  // never leave a frozen serve behind, even on failure
+        kill(pid, SIGSTOP)  // frozen: the watchdog's SIGTERM stays pending
+
+        let started = ContinuousClock.now
+        #expect(await engine.stop() == .killed)
+        #expect(ContinuousClock.now - started < .seconds(8))
+        #expect(await waitUntil { !isAlive(pid) })
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func reportsAnUnexpectedExit() async throws {
         let sandbox = try await EngineSandbox.make()
         let engine = sandbox.engine()

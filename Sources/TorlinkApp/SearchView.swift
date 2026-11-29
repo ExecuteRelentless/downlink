@@ -13,11 +13,7 @@ struct SearchView: View {
                 HStack(spacing: 12) {
                     SearchField(text: $model.query, focused: $fieldFocused) { model.submitSearch() }
                     Picker("Category", selection: $model.category) {
-                        Text("All").tag(SearchCategory.all)
-                        Text("Movies").tag(SearchCategory.movies)
-                        Text("TV").tag(SearchCategory.tv)
-                        Text("Anime").tag(SearchCategory.anime)
-                        Text("Games").tag(SearchCategory.games)
+                        ForEach(SearchCategory.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()

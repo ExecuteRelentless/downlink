@@ -3,7 +3,7 @@
 /// poll once after every user action and when the window comes back.
 public enum PollPolicy {
     public static func interval(_ snapshot: Snapshot, windowVisible: Bool) -> Duration? {
-        let downloading = snapshot.downloads.contains { $0.status == .downloading || $0.status == .queued }
+        let downloading = snapshot.downloads.contains { $0.status.isActive }
         let sharing = snapshot.seeds.contains { $0.status == .seeding }
         if downloading { return windowVisible ? .seconds(1) : .seconds(5) }
         return sharing ? .seconds(5) : nil
