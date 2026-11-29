@@ -180,3 +180,10 @@ extension Relocation: Codable {
         }
     }
 }
+
+extension LedgerEntry {
+    /// The engine writes somewhere else (the staging folder) and the app moves the item later.
+    public var isStaged: Bool {
+        URL(fileURLWithPath: engineDir).standardizedFileURL.path != URL(fileURLWithPath: requestedDir).standardizedFileURL.path
+    }
+}

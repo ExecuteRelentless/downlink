@@ -13,13 +13,14 @@ public struct Placement: Equatable, Sendable {
     public var finalPath: String?
 
     public init(driveName: String, kind: DestinationKind, connected: Bool, hold: Hold? = nil, relocation: Relocation? = nil,
-                requestedDir: String, finalPath: String? = nil) {
+                requestedDir: String, finalPath: String? = nil, staged: Bool? = nil) {
         (self.driveName, self.kind, self.connected, self.hold) = (driveName, kind, connected, hold)
         (self.relocation, self.requestedDir, self.finalPath) = (relocation, requestedDir, finalPath)
+        self.staged = staged ?? kind.isOnline
     }
 
     /// Written to the staging folder, then moved.
-    public var staged: Bool { kind.isOnline }
+    public var staged: Bool
 }
 
 extension Hold {
@@ -82,7 +83,8 @@ public enum PlacementDecorator {
             let checked = finalPath ?? entry.engineDir
             return Placement(
                 driveName: entry.driveName, kind: entry.kind, connected: EngineDirResolver.isReachable(checked, mounted: mounted),
-                hold: entry.hold, relocation: entry.relocation, requestedDir: entry.requestedDir, finalPath: finalPath)
+                hold: entry.hold, relocation: entry.relocation, requestedDir: entry.requestedDir, finalPath: finalPath,
+                staged: entry.isStaged)
         }
         // Added before drives: direct, with the drive inferred from the path.
         guard let dir = row.dir, let drive = DestinationText.driveName(ofPath: dir) else { return nil }

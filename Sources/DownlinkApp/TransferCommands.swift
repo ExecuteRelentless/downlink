@@ -110,7 +110,7 @@ struct TransferCommands: Commands {
 
     private var allIds: Set<String> { Set(model.transfers.map(\.id)) }
 
-    static let onlineShareHelp = "Items in an online drive can't be shared from here."
+    static let onlineShareHelp = "Items moved to another drive after downloading can't be shared from here."
 
     /// Everything selected is bound for an online drive, which is why Share is off.
     private func onlineOnly(_ ids: Set<String>) -> Bool {

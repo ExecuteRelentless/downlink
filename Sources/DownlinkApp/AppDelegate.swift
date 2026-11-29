@@ -127,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         observeBadge()
+        model.onFinished = { _ in NSSound(named: "Glass")?.play() }
         observeAlerts()
         observeVolumes()
         // Poll slower while no window can be seen (minimised, hidden, covered).
@@ -157,6 +158,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         quitting = true
+        // If the main thread is stuck (a drive that stopped answering froze a system panel, owner
+        // 2026-11-29), the shutdown below can't run and the app hangs in "terminating". Exit from
+        // a background queue after 6 s instead: the engine's lifeline pipe closes with us, so it
+        // still saves its state and stops by itself.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 6) { _exit(0) }
         Task {
             await model.shutdown()
             sender.reply(toApplicationShouldTerminate: true)

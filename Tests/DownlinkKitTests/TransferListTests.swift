@@ -82,3 +82,19 @@ import DownlinkKit
         #expect(TransferList.totals([], uploadRate: 0) == .zero)
     }
 }
+
+// Owner 2026-11-29: "when a download is complete its bar color should change or should make a
+// sound". The sound plays once per download, the moment it stops downloading because it finished.
+@Suite struct CompletionTests {
+    func row(_ id: String, _ state: TransferState) -> TransferRow {
+        TransferRow(id: id, name: id, state: state, progress: state == .downloading ? 40 : 100, totalBytes: 10, magnet: "magnet:?xt=urn:btih:\(id)")
+    }
+
+    @Test func aDownloadThatFinishesIsAnnouncedOnce() {
+        let before = [row("a", .downloading), row("b", .downloading), row("c", .finished)]
+        let after = [row("a", .finished), row("b", .paused), row("c", .finished), row("d", .seeding)]
+        #expect(Completion.newlyFinished(previous: before, current: after) == ["a"])
+        #expect(Completion.newlyFinished(previous: after, current: after).isEmpty)
+        #expect(Completion.newlyFinished(previous: [row("e", .downloading)], current: [row("e", .seeding)]) == ["e"])
+    }
+}

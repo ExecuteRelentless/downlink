@@ -40,7 +40,9 @@ extension TransferState {
         case .downloading: Color(nsColor: .systemBlue)
         case .queued: Color(nsColor: .systemBlue).opacity(0.45)
         case .seeding: Color(nsColor: .systemGreen)
-        case .paused, .finished, .failed, .missing: Color(nsColor: .systemGray)
+        // Finished turns green, like sharing: done at a glance (owner 2026-11-29).
+        case .finished: Color(nsColor: .systemGreen)
+        case .paused, .failed, .missing: Color(nsColor: .systemGray)
         case .unknown: Color(nsColor: .systemYellow)
         }
     }

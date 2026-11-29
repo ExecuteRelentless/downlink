@@ -74,6 +74,11 @@ public final class AppModel {
     public var dockBadge: Bool {
         didSet { settings.dockBadge = dockBadge }
     }
+    public var completionSound: Bool {
+        didSet { settings.completionSound = completionSound }
+    }
+    /// Set by the app: plays the completion sound for downloads that just finished.
+    @ObservationIgnored public var onFinished: (([String]) -> Void)?
     /// A short message about the last action ("Already in your list"), cleared by the view.
     public var notice: String?
     /// Ids added this session but not yet in a snapshot, so the Download button flips at once.
@@ -147,6 +152,7 @@ public final class AppModel {
         self.engineDir = settings.lastEngineDir ?? settings.downloadDir
         self.recentDestinations = settings.recentDestinations
         self.dockBadge = settings.dockBadge
+        self.completionSound = settings.completionSound
         self.ledger = DestinationLedger.load(from: environment.ledgerFile)
     }
 
@@ -537,7 +543,11 @@ public final class AppModel {
             ledger: ledger, mounted: mountedPaths, missingFinal: missingFinal)
         markVerifying(&rows)
         driveRelocations(rows)
-        if transfers != rows { transfers = rows }
+        if transfers != rows {
+            let finished = Completion.newlyFinished(previous: transfers, current: rows)
+            transfers = rows
+            if !finished.isEmpty, completionSound { onFinished?(finished) }
+        }
         let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
         if totals != newTotals { totals = newTotals }
         pendingIds.subtract(result.downloads.map(\.id) + result.finished.map(\.id))
@@ -1020,8 +1030,8 @@ public final class AppModel {
     public func setKeepSharing(_ keep: Bool) {
         settings.keepSharing = keep
         guard api != nil else { return }
-        // Online-drive items always stop sharing so they can move.
-        let ids = downloads.map(\.id).filter { ledger[$0]?.kind.isOnline != true }
+        // Staged items always stop sharing so they can move.
+        let ids = downloads.map(\.id).filter { ledger[$0]?.isStaged != true }
         perform { api in
             for id in ids { try? await api.setSeedTime(id: id, keep ? .clear : .after(TransferActions.stopSharingSoon)) }
         }
@@ -1058,7 +1068,7 @@ public final class AppModel {
     /// Each poll: stop sharing finished online-drive items, then move them out of staging.
     private func driveRelocations(_ rows: [TransferRow]) {
         for row in rows {
-            guard let entry = ledger[row.id], entry.kind.isOnline, !relocating.contains(row.id) else { continue }
+            guard let entry = ledger[row.id], entry.isStaged, !relocating.contains(row.id) else { continue }
             // Only a finished item that isn't moved yet needs a look on disk.
             let settled: Bool = switch entry.relocation { case .moved?, .failed?: true; default: false }
             guard !settled, [.finished, .seeding, .missing].contains(row.state) else { continue }

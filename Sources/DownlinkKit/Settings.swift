@@ -33,6 +33,12 @@ public struct Settings {
         nonmutating set { defaults.set(newValue, forKey: "keepSharing") }
     }
 
+    /// Play a sound when a download finishes; on unless turned off.
+    public var completionSound: Bool {
+        get { defaults.object(forKey: "completionSound") as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: "completionSound") }
+    }
+
     /// Download and upload rates drawn on the Dock icon; on unless turned off.
     public var dockBadge: Bool {
         get { defaults.object(forKey: "dockBadge") as? Bool ?? true }

@@ -38,7 +38,11 @@ public struct DestinationInfo: Equatable, Sendable {
     public var isOnlineRoot: Bool
     public var facts: VolumeFacts
 
-    public var isStaged: Bool { kind.isOnline }
+    /// Downloaded on this Mac, then moved: online drives (a sync client would upload every
+    /// partial write), and exFAT and FAT drives, which can't leave holes in a file, so torrent
+    /// pieces written out of order make the drive zero-fill everything before them (owner's
+    /// exFAT USB drive sat at "100%" with almost nothing written, 2026-11-29).
+    public var isStaged: Bool { kind.isOnline || facts.cannotHoldHoles }
 
     public init(path: String, kind: DestinationKind, driveName: String, volume: VolumeIdentity, subpath: String,
                 isOnlineRoot: Bool, facts: VolumeFacts) {

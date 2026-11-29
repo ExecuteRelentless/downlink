@@ -41,7 +41,7 @@ public enum StagingPlanner {
 
     /// `sourceExists`: the item is still in the staging folder.
     public static func next(_ entry: LedgerEntry, rowState: TransferState, seeding: Bool, sourceExists: Bool) -> StagingStep {
-        guard entry.kind.isOnline else { return .none }
+        guard entry.isStaged else { return .none }
         switch entry.relocation {
         case .moved?: return .done
         case .failed?: return .awaitRetry

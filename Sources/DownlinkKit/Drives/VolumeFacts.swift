@@ -71,3 +71,8 @@ public struct VolumeFacts: Equatable, Sendable {
             isUbiquitous: v.isUbiquitousItem)
     }
 }
+
+extension VolumeFacts {
+    /// exFAT and FAT can't keep sparse files: out-of-order writes make the drive zero-fill.
+    public var cannotHoldHoles: Bool { ["exfat", "msdos"].contains(typeName?.lowercased() ?? "") }
+}

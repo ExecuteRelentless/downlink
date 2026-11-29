@@ -26,6 +26,27 @@ import DownlinkKit
         #expect(StagingPlanner.plan(disk, staging: staging, keepSharing: false).seedTime == "1s")
     }
 
+    // Owner's test 2026-11-29: on an exFAT USB drive the counter reached 100% while almost
+    // nothing landed. exFAT (and FAT) can't leave holes, so torrent pieces written out of order
+    // make the drive zero-fill everything before them. Those drives get the online-drive path:
+    // download on the Mac, then one sequential move.
+    @Test func exFATAndFATDrivesDownloadOnTheMacFirstThenMove() {
+        func drive(_ type: String) -> DestinationInfo {
+            var d = info(.external, "/Volumes/Spare")
+            d.facts = VolumeFacts(resolvedPath: "/Volumes/Spare", typeName: type)
+            return d
+        }
+        #expect(StagingPlanner.plan(drive("exfat"), staging: staging, keepSharing: true).staged)
+        #expect(StagingPlanner.plan(drive("msdos"), staging: staging, keepSharing: true).engineDir == staging)
+        #expect(!StagingPlanner.plan(drive("apfs"), staging: staging, keepSharing: true).staged)
+
+        let vol = VolumeIdentity(uuid: "SP", remountURL: nil, name: "Spare", mountPath: "/Volumes/Spare")
+        let staged = LedgerEntry(requestedDir: "/Volumes/Spare", engineDir: "/state/Staging", kind: .external, driveName: "Spare", volume: vol)
+        #expect(StagingPlanner.next(staged, rowState: .finished, seeding: false, sourceExists: true) == .move)
+        let direct = LedgerEntry(requestedDir: "/Volumes/Spare", engineDir: "/Volumes/Spare", kind: .external, driveName: "Spare", volume: vol)
+        #expect(StagingPlanner.next(direct, rowState: .finished, seeding: false, sourceExists: true) == .none)
+    }
+
     func entry(_ relocation: Relocation? = nil, kind: DestinationKind = .online) -> LedgerEntry {
         LedgerEntry(requestedDir: "/cloud/Movies", engineDir: "/state/Staging", kind: kind, driveName: "Google Drive",
                     volume: VolumeIdentity(uuid: "HD", remountURL: nil, name: "Macintosh HD", mountPath: "/"), relocation: relocation)
@@ -54,7 +75,10 @@ import DownlinkKit
     }
 
     @Test func directItemsNeedNothing() {
-        #expect(StagingPlanner.next(entry(kind: .external), rowState: .finished, seeding: false, sourceExists: true) == .none)
+        // Direct = the engine writes straight into the chosen folder.
+        var direct = entry(kind: .external)
+        direct.engineDir = direct.requestedDir
+        #expect(StagingPlanner.next(direct, rowState: .finished, seeding: false, sourceExists: true) == .none)
     }
 }
 

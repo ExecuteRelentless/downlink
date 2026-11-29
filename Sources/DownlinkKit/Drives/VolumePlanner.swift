@@ -115,7 +115,7 @@ public enum VolumePlanner {
     /// from a path under /Volumes (which then gets an entry so a hold can stick). Online
     /// items write to staging on this Mac, so they have none.
     private static func volume(of item: VolumeItem, _ ledger: inout DestinationLedger) -> VolumeIdentity? {
-        if let entry = ledger[item.id] { return entry.kind == .internal || entry.kind.isOnline ? nil : entry.volume }
+        if let entry = ledger[item.id] { return entry.kind == .internal || entry.isStaged ? nil : entry.volume }
         guard let name = DestinationText.driveName(ofPath: item.dir), let mount = DestinationText.mountPath(ofPath: item.dir) else { return nil }
         let volume = VolumeIdentity(uuid: nil, remountURL: nil, name: name, mountPath: mount)
         ledger[item.id] = LedgerEntry(requestedDir: item.dir, engineDir: item.dir, kind: .external, driveName: name, volume: volume)

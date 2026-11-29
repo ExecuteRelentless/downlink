@@ -110,3 +110,12 @@ extension TransferRow {
     /// running its last check and write before the item counts as finished.
     public var hasAllBytes: Bool { progress >= 100 }
 }
+
+/// Downloads that just finished, for the completion sound: they were downloading (or waiting)
+/// on the last poll and are finished or sharing now.
+public enum Completion {
+    public static func newlyFinished(previous: [TransferRow], current: [TransferRow]) -> [String] {
+        let wasActive = Set(previous.filter { $0.state == .downloading || $0.state == .queued }.map(\.id))
+        return current.filter { wasActive.contains($0.id) && ($0.state == .finished || $0.state == .seeding) }.map(\.id)
+    }
+}

@@ -52,6 +52,7 @@ struct SettingsView: View {
             Section {
                 @Bindable var model = model
                 Toggle("Show transfer speeds on the Dock icon", isOn: $model.dockBadge)
+                Toggle("Play a sound when a download finishes", isOn: $model.completionSound)
             }
             EngineSection()
         }
