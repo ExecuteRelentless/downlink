@@ -10,9 +10,12 @@ let package = Package(
     targets: [
         .target(name: "TorlinkKit"),
         .executableTarget(name: "TorlinkApp", dependencies: ["TorlinkKit"]),
+        // Build-time only: notices, prune and manifest for the bundled engine.
+        .target(name: "BundleKit", dependencies: ["TorlinkKit"]),
+        .executableTarget(name: "bundletool", dependencies: ["BundleKit"]),
         .testTarget(
             name: "TorlinkKitTests",
-            dependencies: ["TorlinkKit"],
+            dependencies: ["TorlinkKit", "BundleKit"],
             resources: [.copy("Fixtures")]
         ),
     ],
