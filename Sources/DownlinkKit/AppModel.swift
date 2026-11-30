@@ -39,6 +39,8 @@ public enum SearchPhase: Equatable, Sendable {
 public final class AppModel {
     public let environment: AppEnvironment
     public let settings: Settings
+    /// Downlink's own updates; independent of the engine and of torlink's updates.
+    public let appUpdater: AppUpdater
 
     public private(set) var toolPhase: ToolPhase = .locating
     /// Where new downloads go (Settings). Observable, unlike `settings`.
@@ -158,6 +160,7 @@ public final class AppModel {
         self.dockBadge = settings.dockBadge
         self.completionSound = settings.completionSound
         self.ledger = DestinationLedger.load(from: environment.ledgerFile)
+        self.appUpdater = AppUpdater(environment: environment, settings: settings)
     }
 
     // MARK: Tools

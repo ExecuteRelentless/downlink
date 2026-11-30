@@ -9,11 +9,21 @@ public enum AppUpdateText {
     public static let incomplete = "The download was incomplete or changed, so nothing was installed. Try again."
     public static let unverified = "This update couldn't be verified, so Downlink didn't install it."
     public static let couldNotCheck = "Check your internet connection and try again."
+    public static let couldNotDownload = "Downlink couldn't download the update. Check your internet connection and try again."
+    public static let couldNotPrepare = "Downlink couldn't prepare the update, so nothing changed. Try again."
+    public static let swapFailed = "Downlink couldn't replace itself, so nothing changed. Try again, or open the disk image and drag Downlink to Applications."
     public static let privacyNote = "After updating, macOS may ask again for access to your Downloads folder and local network."
     public static let appManagement = "macOS stopped Downlink from replacing itself. Turn on Downlink in System Settings > Privacy & Security > App Management, then try again, or open the disk image and drag Downlink to Applications."
 
     public static func needsMacOS(_ manifest: UpdateManifest) -> String {
         "Downlink \(manifest.version) needs macOS \(manifest.minOS.hasSuffix(".0") ? String(manifest.minOS.dropLast(2)) : manifest.minOS) or later."
+    }
+
+    public static func stageFailure(_ failure: AppUpdateStager.Failure) -> String {
+        switch failure {
+        case .notTheApp, .wrongVersion, .brokenSignature: unverified
+        case .attach, .copy: couldNotPrepare
+        }
     }
 
     public static func refusal(_ refusal: InstallPlan.Refusal) -> String {
