@@ -12,7 +12,7 @@ let package = Package(
         .executableTarget(name: "DownlinkApp", dependencies: ["DownlinkKit"]),
         // Build-time only: notices, prune and manifest for the bundled engine.
         .target(name: "BundleKit", dependencies: ["DownlinkKit"]),
-        .executableTarget(name: "bundletool", dependencies: ["BundleKit"]),
+        .executableTarget(name: "bundletool", dependencies: ["BundleKit", "DownlinkKit"]),
         .testTarget(
             name: "DownlinkKitTests",
             dependencies: ["DownlinkKit", "BundleKit"],
