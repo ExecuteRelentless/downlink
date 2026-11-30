@@ -1,0 +1,1429 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ExecuteRelentless <202813250+ExecuteRelentless@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 09:04:20 -0700
+Subject: [PATCH] feat: choose which files a torrent downloads over the serve
+ API
+
+---
+ README.md                             |   2 +
+ package.json                          |   1 +
+ scripts/verify-file-selection.ts      | 177 ++++++++++++++
+ src/cli/args.ts                       |   4 +
+ src/daemon/runtime.ts                 |   3 +
+ src/daemon/serve.test.ts              |  82 +++++++
+ src/daemon/serve.ts                   |  71 +++++-
+ src/download/engine.selection.test.ts | 340 ++++++++++++++++++++++++++
+ src/download/engine.ts                | 129 +++++++++-
+ src/download/history.ts               |   3 +
+ src/download/queue.selection.test.ts  | 176 +++++++++++++
+ src/download/queue.ts                 |  54 +++-
+ src/download/types.ts                 |   2 +
+ src/webtorrent.d.ts                   |   7 +
+ 14 files changed, 1038 insertions(+), 13 deletions(-)
+ create mode 100644 scripts/verify-file-selection.ts
+ create mode 100644 src/download/engine.selection.test.ts
+ create mode 100644 src/download/queue.selection.test.ts
+
+diff --git a/README.md b/README.md
+index c13ed64..966b135 100644
+--- a/README.md
++++ b/README.md
+@@ -84,6 +84,8 @@ Either can carry a `seedTime` for that one torrent, in the same grammar as `--se
+ 
+     POST /control {"id":"<info hash>","action":"seed-time","seedTime":"30d"}
+ 
++To fetch only some files of a pack, add it with `"files":[0,2]` (indices in the torrent's order), list them with `GET /files/<info hash>`, and change the choice while it downloads with the `select-files` action (`"files":null` takes everything). Nothing changes for an add without `files`, and a finished partial torrent seeds the files it has.
++
+ ### Binding to a VPN or interface
+ 
+ If torrents should only ever leave through one interface, name it:
+diff --git a/package.json b/package.json
+index db57332..92f53a8 100644
+--- a/package.json
++++ b/package.json
+@@ -22,6 +22,7 @@
+     "typecheck": "tsc --noEmit",
+     "test": "vitest run",
+     "verify:seeding": "tsx scripts/verify-seeding.ts",
++    "verify:file-selection": "tsx scripts/verify-file-selection.ts",
+     "previews": "tsx scripts/render-previews.tsx",
+     "postinstall": "node scripts/ensure-webrtc.cjs",
+     "prepublishOnly": "npm run build"
+diff --git a/scripts/verify-file-selection.ts b/scripts/verify-file-selection.ts
+new file mode 100644
+index 0000000..22129c9
+--- /dev/null
++++ b/scripts/verify-file-selection.ts
+@@ -0,0 +1,177 @@
++/**
++ * Proves a partial file selection really completes against a real webtorrent
++ * peer, leaves the skipped file incomplete, survives a restart, and can be
++ * widened in place afterwards.
++ *
++ * Offline-deterministic: everything is bound to the loopback interface, the
++ * seeder runs with dht/tracker/lsd off, and the engine under test only learns
++ * of it through the magnet's x.pe=127.0.0.1:<port>, so nothing leaves the
++ * machine and the seeder is the only source of data.
++ *
++ * The three files have piece boundaries inside them (the skipped middle file
++ * shares a piece with each neighbour), and the torrent ends exactly on a piece
++ * boundary, which is the case webtorrent's file.downloaded miscounts.
++ *
++ *   npx tsx scripts/verify-file-selection.ts            (interface lo0)
++ *   VERIFY_INTERFACE=lo npx tsx scripts/verify-file-selection.ts
++ */
++import WebTorrent from "webtorrent";
++import { promises as fs } from "node:fs";
++import os from "node:os";
++import path from "node:path";
++import { TorrentEngine, type TorrentMeta } from "../src/download/engine";
++
++const PIECE = 16 * 1024;
++// 0: 3 pieces + 5000 B, 1: 2 pieces + 7000 B, 2: the rest of 10 pieces.
++const SIZES = [3 * PIECE + 5000, 2 * PIECE + 7000, 10 * PIECE - (5 * PIECE + 12000)];
++const CHOSEN = [0, 2];
++const TIMEOUT = 30_000;
++const IFACE = process.env.VERIFY_INTERFACE ?? (process.platform === "darwin" ? "lo0" : "lo");
++
++function log(msg: string): void {
++  process.stdout.write(`${msg}\n`);
++}
++
++function filler(n: number, seed: number): Buffer {
++  const buf = Buffer.allocUnsafe(n);
++  for (let i = 0; i < n; i++) buf[i] = (i * 31 + seed * 17 + 7) & 0xff;
++  return buf;
++}
++
++function sleep(ms: number): Promise<void> {
++  return new Promise((r) => setTimeout(r, ms));
++}
++
++async function sameBytes(a: string, b: string): Promise<boolean> {
++  const [x, y] = await Promise.all([fs.readFile(a), fs.readFile(b).catch(() => Buffer.alloc(0))]);
++  return x.equals(y);
++}
++
++function waitFor<T>(label: string, start: (resolve: (v: T) => void) => void): Promise<T> {
++  return new Promise((resolve, reject) => {
++    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), TIMEOUT);
++    start((v) => {
++      clearTimeout(timer);
++      resolve(v);
++    });
++  });
++}
++
++async function main(): Promise<void> {
++  const root = await fs.mkdtemp(path.join(os.tmpdir(), "torlink-selectcheck-"));
++  const seedRoot = path.join(root, "seed");
++  const pack = path.join(seedRoot, "Pack");
++  await fs.mkdir(pack, { recursive: true });
++  for (const [i, n] of SIZES.entries()) await fs.writeFile(path.join(pack, `${i}.bin`), filler(n, i));
++
++  let failures = 0;
++  const check = (label: string, ok: boolean, detail: string): void => {
++    log(`${ok ? "PASS" : "FAIL"}  ${label}  ${detail}`);
++    if (!ok) failures++;
++  };
++
++  // The first engine arms the loopback bind for the whole process, so the
++  // seeder below listens on the loopback address too.
++  let engine = new TorrentEngine({ interface: IFACE });
++  const seeder = new WebTorrent({ dht: false, tracker: false, lsd: false, natUpnp: false, natPmp: false, secure: 0 });
++  const seeded = await waitFor<{ infoHash: string; addPeer: (addr: string) => boolean }>("the seeder", (resolve) => {
++    seeder.seed(pack, { announce: [], pieceLength: PIECE } as never, (t) =>
++      resolve({ infoHash: t.infoHash, addPeer: (addr) => t.addPeer(addr) }),
++    );
++  });
++  await waitFor<void>("the seeder to listen", (resolve) => {
++    if (seeder.listening) resolve();
++    else seeder.once("listening", () => resolve());
++  });
++  const port = seeder.torrentPort;
++  const magnet = `magnet:?xt=urn:btih:${seeded.infoHash}&dn=Pack&x.pe=127.0.0.1:${port}`;
++  log(`seeding ${seeded.infoHash} on 127.0.0.1:${port} (${IFACE}), sizes ${SIZES.join(", ")}`);
++
++  const dir = path.join(root, "leech");
++  const fileAt = (i: number): string => path.join(dir, "Pack", `${i}.bin`);
++  const sourceAt = (i: number): string => path.join(pack, `${i}.bin`);
++  const chosenBytes = CHOSEN.reduce((sum, i) => sum + SIZES[i]!, 0);
++
++  // 1) A partial selection over a magnet finishes on its own.
++  let meta: TorrentMeta | undefined;
++  await waitFor<void>("the partial download to finish", (resolve) => {
++    engine.add(
++      seeded.infoHash,
++      magnet,
++      dir,
++      { onMetadata: (m) => (meta = m), onDone: () => resolve(), onError: (m) => log(`onError: ${m}`) },
++      [],
++      CHOSEN,
++    );
++  });
++  const s1 = engine.stats(seeded.infoHash);
++  check("metadata reports the chosen bytes", meta?.total === chosenBytes, `total=${meta?.total} expected=${chosenBytes}`);
++  check(
++    "a partial selection finishes",
++    s1?.progress === 1 && s1.total === chosenBytes && s1.downloaded === chosenBytes,
++    `progress=${s1?.progress} downloaded=${s1?.downloaded}/${s1?.total}`,
++  );
++  for (const i of CHOSEN) check(`chosen file ${i} is whole`, await sameBytes(sourceAt(i), fileAt(i)), fileAt(i));
++  check("the skipped middle file is incomplete", !(await sameBytes(sourceAt(1), fileAt(1))), fileAt(1));
++  const listed = engine.files(seeded.infoHash) ?? [];
++  check(
++    "files() marks the choice",
++    listed.map((f) => f.selected).join() === "true,false,true",
++    listed.map((f) => `${f.index}:${f.selected ? "on" : "off"}:${f.downloaded}`).join(" "),
++  );
++  check(
++    "playlists see only the chosen files",
++    engine.filePaths(seeded.infoHash).join() === "Pack/0.bin,Pack/2.bin",
++    engine.filePaths(seeded.infoHash).join(),
++  );
++
++  // 2) A restart re-adds from the stored .torrent with the same choice: it
++  // verifies from disk, finishes again, and fetches nothing more.
++  engine.destroy();
++  await sleep(500);
++  const torrentPath = path.join(root, "meta.torrent");
++  await fs.writeFile(torrentPath, meta?.torrentFile ?? new Uint8Array());
++  engine = new TorrentEngine({ interface: IFACE });
++  await waitFor<void>("the restored selection to verify", (resolve) => {
++    engine.add(seeded.infoHash, torrentPath, dir, { onDone: () => resolve() }, [], CHOSEN);
++  });
++  // A .torrent carries no x.pe, so the seeder dials the engine instead, and
++  // keeps dialling: with discovery off a dropped wire is never found again.
++  const dial = (): void => void seeded.addPeer(`127.0.0.1:${engine.listenPort()}`);
++  dial();
++  const redial = setInterval(dial, 1000);
++  // The seeder is connected now, so a selection that leaked would pull file 1.
++  await sleep(3000);
++  const peers = engine.stats(seeded.infoHash)?.peers ?? 0;
++  check("the restored engine is connected to the seeder", peers > 0, `peers=${peers}`);
++  const s2 = engine.stats(seeded.infoHash);
++  check("a restart keeps the selection complete", s2?.progress === 1, `progress=${s2?.progress}`);
++  check("a restart leaves the skipped file alone", !(await sameBytes(sourceAt(1), fileAt(1))), fileAt(1));
++
++  // 3) Widening in place fetches the skipped file, including the boundary
++  // pieces it shares with files that are already done.
++  await waitFor<void>("the widened torrent to finish", (resolve) => {
++    const poll = setInterval(() => {
++      if (engine.stats(seeded.infoHash)?.progress === 1 && engine.files(seeded.infoHash)?.every((f) => f.downloaded === f.length)) {
++        clearInterval(poll);
++        resolve();
++      }
++    }, 200);
++    engine.select(seeded.infoHash, undefined);
++  });
++  clearInterval(redial);
++  for (const i of [0, 1, 2]) check(`after widening, file ${i} is whole`, await sameBytes(sourceAt(i), fileAt(i)), fileAt(i));
++
++  engine.destroy();
++  await new Promise<void>((r) => seeder.destroy(() => r()));
++  await fs.rm(root, { recursive: true, force: true }).catch(() => {});
++
++  log("");
++  log(failures === 0 ? "RESULT: file selection is REAL (partial, restart, widen verified)" : `RESULT: ${failures} check(s) FAILED`);
++  process.exit(failures === 0 ? 0 : 1);
++}
++
++main().catch((e) => {
++  log(`harness error: ${e instanceof Error ? e.stack : String(e)}`);
++  process.exit(1);
++});
+diff --git a/src/cli/args.ts b/src/cli/args.ts
+index 2c10ded..f955297 100644
+--- a/src/cli/args.ts
++++ b/src/cli/args.ts
+@@ -359,6 +359,10 @@ serve mode (no TUI): a small HTTP API for handing torlink a magnet.
+        ... "seedTime":"30d"      optional: this torrent's own seed limit
+                                 (0 = never stop); overrides --seed-time
+   POST /add {"torrent":"<b64>"} queue an uploaded .torrent (base64 or data: URI)
++       ... "files":[0,2]         optional: download only these files (by index)
++  GET  /files/<id>             a torrent's files: index, path, length, progress
++  POST /control {"id":"...","action":"select-files","files":[0,2]}
++                               change an unfinished download's files (null = all)
+   POST /control {"id":"...","action":"seed-time","seedTime":"30d"}
+                                change a torrent's seed limit ("" = inherit);
+                                other actions: pause, resume, start-seed,
+diff --git a/src/daemon/runtime.ts b/src/daemon/runtime.ts
+index c90e91e..1dbce0a 100644
+--- a/src/daemon/runtime.ts
++++ b/src/daemon/runtime.ts
+@@ -64,6 +64,8 @@ export interface AddInputOptions {
+   // Per-torrent seed limit (ms after completion; 0 = never stop). Unset
+   // inherits the daemon-wide --seed-time.
+   seedTimeMs?: number;
++  // File indices to download; unset downloads every file.
++  selectedFiles?: number[];
+ }
+ 
+ export async function addInput(
+@@ -88,6 +90,7 @@ export async function addInput(
+       name: parsed.name,
+       magnet: parsed.magnet,
+       ...(options.seedTimeMs !== undefined ? { seedTimeMs: options.seedTimeMs } : {}),
++      ...(options.selectedFiles !== undefined ? { selectedFiles: options.selectedFiles } : {}),
+     },
+     runtime.downloadDir,
+   );
+diff --git a/src/daemon/serve.test.ts b/src/daemon/serve.test.ts
+index 85c416f..5ce69dc 100644
+--- a/src/daemon/serve.test.ts
++++ b/src/daemon/serve.test.ts
+@@ -235,6 +235,88 @@ describe("handleApi", () => {
+     expect((await handleApi(runtime, "tok", "POST", "/network", undefined, "{}")).status).toBe(401);
+   });
+ 
++  it("advertises file selection on GET /health", async () => {
++    const res = await handleApi(runtime, "tok", "GET", "/health", undefined, "");
++    expect(res.body.features).toEqual(["file-selection"]);
++  });
++
++  it("forwards a file choice from POST /add", async () => {
++    const res = await handleApi(runtime, null, "POST", "/add", undefined, `{"magnet":"${MAGNET}","files":[0,2]}`);
++    expect(res.status).toBe(200);
++    expect(add).toHaveBeenCalledWith({ id: HASH, name: "Example", magnet: MAGNET, selectedFiles: [0, 2] }, dir);
++  });
++
++  // "Choose files later": the download waits on metadata and fetches nothing.
++  it("accepts an empty file choice on POST /add", async () => {
++    await handleApi(runtime, null, "POST", "/add", undefined, `{"magnet":"${MAGNET}","files":[]}`);
++    expect(add.mock.calls[0]![0]).toMatchObject({ selectedFiles: [] });
++  });
++
++  it("adds without a choice when files is absent", async () => {
++    await handleApi(runtime, null, "POST", "/add", undefined, `{"magnet":"${MAGNET}"}`);
++    expect("selectedFiles" in (add.mock.calls[0]![0] as object)).toBe(false);
++  });
++
++  it("400s a file choice that is not a list of indices, without adding anything", async () => {
++    for (const files of ['"0,2"', "[-1]", "[1.5]", '["0"]', "{}", "7"]) {
++      const res = await handleApi(runtime, null, "POST", "/add", undefined, `{"magnet":"${MAGNET}","files":${files}}`);
++      expect(res).toEqual({ status: 400, body: { error: "invalid files" } });
++    }
++    expect(add).not.toHaveBeenCalled();
++  });
++
++  it("lists a torrent's files on GET /files/<id>, null while there are none, 404 for a stranger", async () => {
++    const list = [{ index: 0, path: "Pack/a.bin", length: 10, downloaded: 5, selected: true }];
++    runtime.queue = {
++      fileList: (id: string) => (id === HASH ? list : id === "paused" ? null : undefined),
++    } as unknown as Runtime["queue"];
++    expect(await handleApi(runtime, null, "GET", `/files/${HASH}`, undefined, "")).toEqual({
++      status: 200,
++      body: { id: HASH, files: list },
++    });
++    expect(await handleApi(runtime, null, "GET", "/files/paused", undefined, "")).toEqual({
++      status: 200,
++      body: { id: "paused", files: null },
++    });
++    expect(await handleApi(runtime, null, "GET", "/files/nope", undefined, "")).toEqual({
++      status: 404,
++      body: { error: "no such torrent" },
++    });
++    expect((await handleApi(runtime, "tok", "GET", `/files/${HASH}`, undefined, "")).status).toBe(401);
++  });
++
++  it("changes a download's file choice on POST /control", async () => {
++    const selectFiles = vi.fn((id: string, files: number[] | null) =>
++      id !== HASH ? "not-found" : files?.includes(9) ? "invalid" : files?.includes(8) ? "finished" : "ok",
++    );
++    runtime.queue = { selectFiles } as unknown as Runtime["queue"];
++    const control = (body: string) => handleApi(runtime, null, "POST", "/control", undefined, body);
++
++    const ok = await control(`{"id":"${HASH}","action":"select-files","files":[1,0]}`);
++    expect(ok).toEqual({ status: 200, body: { ok: true, id: HASH, action: "select-files" } });
++    expect(selectFiles).toHaveBeenLastCalledWith(HASH, [1, 0]);
++
++    expect((await control(`{"id":"${HASH}","action":"select-files","files":null}`)).status).toBe(200);
++    expect(selectFiles).toHaveBeenLastCalledWith(HASH, null);
++
++    expect(await control(`{"id":"${HASH}","action":"select-files","files":[9]}`)).toEqual({
++      status: 400,
++      body: { error: "invalid files" },
++    });
++    expect(await control(`{"id":"${HASH}","action":"select-files","files":[8]}`)).toEqual({
++      status: 400,
++      body: { error: "torrent is not downloading" },
++    });
++    expect((await control(`{"id":"other","action":"select-files","files":[0]}`)).status).toBe(404);
++
++    selectFiles.mockClear();
++    for (const files of ["", ',"files":"all"', ',"files":[-2]']) {
++      const res = await control(`{"id":"${HASH}","action":"select-files"${files}}`);
++      expect(res).toEqual({ status: 400, body: { error: "invalid files" } });
++    }
++    expect(selectFiles).not.toHaveBeenCalled();
++  });
++
+   it("pauses a known download on POST /control", async () => {
+     const pause = vi.fn();
+     runtime.queue = { has: (id: string) => id === HASH, pause } as unknown as Runtime["queue"];
+diff --git a/src/daemon/serve.ts b/src/daemon/serve.ts
+index 3178cf8..6195d64 100644
+--- a/src/daemon/serve.ts
++++ b/src/daemon/serve.ts
+@@ -21,6 +21,10 @@ export { isAuthorized } from "./auth";
+ 
+ export const DEFAULT_API_PORT = 9161;
+ 
++// What this serve API can do beyond the basics, on GET /health, so a front end
++// can tell a build that picks files from one that cannot.
++export const FEATURES = ["file-selection"] as const;
++
+ // A magnet is tiny, but /add also takes an uploaded .torrent, and that is one
+ // 20-byte hash per piece: a large multi-file release runs to a few hundred KB
+ // before base64 adds a third on top. The old 64KB cap fit every magnet and
+@@ -127,6 +131,27 @@ function seedTimeField(value: unknown): number | null | undefined {
+   return null;
+ }
+ 
++// The optional file choice on /add and select-files: a list of file indices
++// (0-based, in the torrent's own order). Three answers, like seedTime:
++//   undefined  absent (or null on /add): every file
++//   null       present but not a list of non-negative integers (a 400)
++//   number[]   the indices; [] fetches nothing until a choice is made
++function filesField(value: unknown): number[] | null | undefined {
++  if (value === undefined || value === null) return undefined;
++  if (!Array.isArray(value)) return null;
++  return value.every((i) => Number.isInteger(i) && i >= 0) ? (value as number[]) : null;
++}
++
++export function extractFiles(bodyText: string): number[] | null | undefined {
++  const raw = bodyText.trim();
++  if (!raw.startsWith("{")) return undefined;
++  try {
++    return filesField((JSON.parse(raw) as Record<string, unknown>).files);
++  } catch {
++    return undefined;
++  }
++}
++
+ // Control actions the headless API accepts (POST /control). A seedbox web app
+ // drives per-torrent buttons through these instead of the interactive keymap.
+ export const CONTROL_ACTIONS = [
+@@ -137,6 +162,7 @@ export const CONTROL_ACTIONS = [
+   "remove", // forget the torrent, keep files on disk
+   "delete", // forget the torrent AND delete its files
+   "seed-time", // set this torrent's own seed limit ({ seedTime }); "" clears it
++  "select-files", // choose an unfinished download's files ({ files }); null = all
+ ] as const;
+ export type ControlAction = (typeof CONTROL_ACTIONS)[number];
+ 
+@@ -147,6 +173,9 @@ export interface ControlRequest {
+   // Parsed `seedTime` for the seed-time action: ms, undefined when absent or
+   // blank (clear the override), null when present but unusable.
+   seedTimeMs?: number | null;
++  // `files` for select-files: indices, null for every file, "invalid" when it
++  // is absent or not a list of non-negative integers.
++  files?: number[] | null | "invalid";
+ }
+ 
+ // Parse a control request body: JSON { id, action, deleteFiles?, seedTime? }.
+@@ -164,10 +193,23 @@ export function parseControl(bodyText: string): ControlRequest | null {
+   const id = typeof obj.id === "string" ? obj.id.trim() : "";
+   const action = typeof obj.action === "string" ? obj.action.trim() : "";
+   if (!id || !action) return null;
+-  return { id, action, deleteFiles: obj.deleteFiles === true, seedTimeMs: seedTimeField(obj.seedTime) };
++  const files = obj.files === null ? null : (filesField(obj.files) ?? "invalid");
++  return {
++    id,
++    action,
++    deleteFiles: obj.deleteFiles === true,
++    seedTimeMs: seedTimeField(obj.seedTime),
++    ...(action === "select-files" ? { files } : {}),
++  };
+ }
+ 
+-export type ControlOutcome = "ok" | "not-found" | "unknown-action" | "invalid-seed-time";
++export type ControlOutcome =
++  | "ok"
++  | "not-found"
++  | "unknown-action"
++  | "invalid-seed-time"
++  | "invalid-files"
++  | "not-downloading";
+ 
+ // Apply a parsed control request to the queue. Pure over the runtime so it's
+ // unit-testable with a fake queue.
+@@ -205,6 +247,14 @@ export async function applyControl(
+       if (seedTimeMs === null) return "invalid-seed-time";
+       return q.setSeedTime(id, seedTimeMs) ? "ok" : "not-found";
+     }
++    case "select-files": {
++      const files = req.files;
++      if (files === undefined || files === "invalid") return "invalid-files";
++      const outcome = q.selectFiles(id, files);
++      if (outcome === "invalid") return "invalid-files";
++      if (outcome === "finished") return "not-downloading";
++      return outcome;
++    }
+     default:
+       return "unknown-action";
+   }
+@@ -281,7 +331,7 @@ export async function handleApi(
+   bodyText: string,
+ ): Promise<ApiResponse> {
+   if (method === "GET" && urlPath === "/health") {
+-    return { status: 200, body: { ok: true, version: VERSION } };
++    return { status: 200, body: { ok: true, version: VERSION, features: [...FEATURES] } };
+   }
+   if (!isAuthorized(token, authHeader)) {
+     return { status: 401, body: { error: "unauthorized" } };
+@@ -289,6 +339,12 @@ export async function handleApi(
+   if (method === "GET" && (urlPath === "/downloads" || urlPath === "/status")) {
+     return { status: 200, body: statusPayload(runtime) };
+   }
++  if (method === "GET" && urlPath.startsWith("/files/")) {
++    const id = decodeURIComponent(urlPath.slice("/files/".length));
++    const files = runtime.queue.fileList(id);
++    if (files === undefined) return { status: 404, body: { error: "no such torrent" } };
++    return { status: 200, body: { id, files } };
++  }
+   if (method === "GET" && urlPath === "/network") {
+     return { status: 200, body: { ...runtime.queue.networkStatus() } };
+   }
+@@ -310,7 +366,12 @@ export async function handleApi(
+     // instead of waiting on a swarm to serve metadata back.
+     const seedTimeMs = extractSeedTime(bodyText);
+     if (seedTimeMs === null) return { status: 400, body: { error: "invalid seedTime" } };
+-    const addOptions = seedTimeMs !== undefined ? { seedTimeMs } : {};
++    const selectedFiles = extractFiles(bodyText);
++    if (selectedFiles === null) return { status: 400, body: { error: "invalid files" } };
++    const addOptions = {
++      ...(seedTimeMs !== undefined ? { seedTimeMs } : {}),
++      ...(selectedFiles !== undefined ? { selectedFiles } : {}),
++    };
+     const bytes = extractTorrentBytes(bodyText);
+     if (bytes) {
+       const parsed = await magnetFromTorrentBytes(bytes);
+@@ -333,6 +394,8 @@ export async function handleApi(
+       return { status: 400, body: { error: `unknown action: ${req.action}` } };
+     }
+     if (outcome === "invalid-seed-time") return { status: 400, body: { error: "invalid seedTime" } };
++    if (outcome === "invalid-files") return { status: 400, body: { error: "invalid files" } };
++    if (outcome === "not-downloading") return { status: 400, body: { error: "torrent is not downloading" } };
+     if (outcome === "not-found") return { status: 404, body: { error: "no such torrent" } };
+     return { status: 200, body: { ok: true, id: req.id, action: req.action } };
+   }
+diff --git a/src/download/engine.selection.test.ts b/src/download/engine.selection.test.ts
+new file mode 100644
+index 0000000..d352b2b
+--- /dev/null
++++ b/src/download/engine.selection.test.ts
+@@ -0,0 +1,340 @@
++import { EventEmitter } from "node:events";
++import { describe, it, expect, vi, afterEach } from "vitest";
++
++// Every call a fake file receives, in order, so a test can see that the
++// unwanted files were let go before the wanted ones were asked for.
++let calls: string[] = [];
++const added: { source: string; opts: Record<string, unknown>; torrent: FakeTorrent }[] = [];
++
++class FakeFile {
++  done = false;
++  downloaded = 0;
++  constructor(
++    readonly index: number,
++    readonly path: string,
++    readonly length: number,
++  ) {}
++  select(): void {
++    calls.push(`select ${this.index}`);
++  }
++  deselect(): void {
++    calls.push(`deselect ${this.index}`);
++  }
++}
++
++class FakeTorrent extends EventEmitter {
++  ready = false;
++  done = false;
++  name = "Pack";
++  files: FakeFile[] = [];
++  length = 0;
++  progress = 0;
++  downloaded = 0;
++  downloadSpeed = 0;
++  uploadSpeed = 0;
++  uploaded = 0;
++  numPeers = 0;
++  timeRemaining = Infinity;
++  torrentFile = new Uint8Array([0x64]);
++  wires: { type: string }[] = [];
++  destroyed = false;
++  destroy(): void {
++    this.destroyed = true;
++  }
++  // What webtorrent does when metadata arrives: files appear, then "metadata".
++  giveMetadata(lengths: number[]): void {
++    this.files = lengths.map((n, i) => new FakeFile(i, `Pack/${i}.bin`, n));
++    this.length = lengths.reduce((a, b) => a + b, 0);
++    this.emit("metadata");
++  }
++}
++
++class FakeClient extends EventEmitter {
++  torrentPort = 6881;
++  listening = false;
++  destroyed = false;
++  add(source: string, opts: Record<string, unknown>): FakeTorrent {
++    const torrent = new FakeTorrent();
++    added.push({ source, opts, torrent });
++    return torrent;
++  }
++  destroy(cb?: () => void): void {
++    this.destroyed = true;
++    cb?.();
++  }
++}
++
++vi.mock("webtorrent", () => ({ default: FakeClient }));
++
++afterEach(() => {
++  calls = [];
++  added.length = 0;
++  vi.resetModules();
++});
++
++const MAGNET = "magnet:?xt=urn:btih:0000000000000000000000000000000000000000";
++
++async function engineWith(selected?: number[], handlers: Record<string, unknown> = {}) {
++  const { TorrentEngine } = await import("./engine");
++  const engine = new TorrentEngine();
++  engine.add("id", MAGNET, "/downloads", handlers, undefined, selected);
++  return { engine, torrent: added.at(-1)!.torrent };
++}
++
++describe("TorrentEngine file selection: attaching", () => {
++  // The default path must stay byte-identical: no selection, no deselect, so
++  // BEP 53 so= magnets and every ordinary torrent behave as they always have.
++  it("leaves webtorrent's options alone when nothing was chosen", async () => {
++    const { engine } = await engineWith(undefined);
++    expect(added[0]!.opts).not.toHaveProperty("deselect");
++    engine.destroy();
++  });
++
++  // webtorrent's startup verify re-selects every missing piece unless the
++  // torrent started deselected, which would undo the choice.
++  it("starts a chosen torrent deselected and selects only the chosen files on metadata", async () => {
++    const { engine, torrent } = await engineWith([0, 2]);
++    expect(added[0]!.opts).toMatchObject({ deselect: true });
++    torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual(["select 0", "select 2"]);
++    engine.destroy();
++  });
++
++  it("reports the chosen bytes and the effective choice with the metadata", async () => {
++    const onMetadata = vi.fn();
++    const { engine, torrent } = await engineWith([0, 2], { onMetadata });
++    torrent.giveMetadata([10, 20, 30]);
++    expect(onMetadata).toHaveBeenCalledWith(expect.objectContaining({ total: 40, files: 3, selected: [0, 2] }));
++    engine.destroy();
++  });
++
++  it("drops indices past the end of the file list", async () => {
++    const onMetadata = vi.fn();
++    const { engine, torrent } = await engineWith([1, 7], { onMetadata });
++    torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual(["select 1"]);
++    expect(onMetadata).toHaveBeenCalledWith(expect.objectContaining({ total: 20, selected: [1] }));
++    engine.destroy();
++  });
++
++  // Fail soft: a choice that names no real file downloads everything rather
++  // than sitting forever on nothing.
++  it("selects everything and forgets the choice when none of it exists", async () => {
++    const onMetadata = vi.fn();
++    const { engine, torrent } = await engineWith([5, 9], { onMetadata });
++    torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual(["select 0", "select 1", "select 2"]);
++    expect(onMetadata.mock.calls[0]![0]).toMatchObject({ total: 60 });
++    expect(onMetadata.mock.calls[0]![0]).not.toHaveProperty("selected");
++    engine.destroy();
++  });
++
++  // An empty choice is "pick later": nothing is selected and nothing finishes.
++  it("selects nothing for an empty choice", async () => {
++    const { engine, torrent } = await engineWith([]);
++    torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual([]);
++    engine.destroy();
++  });
++});
++
++describe("TorrentEngine file selection: finishing", () => {
++  it("finishes a partial torrent when it goes idle with every chosen file done", async () => {
++    const onDone = vi.fn();
++    const { engine, torrent } = await engineWith([0, 2], { onDone });
++    torrent.giveMetadata([10, 20, 30]);
++    torrent.ready = true;
++    torrent.files[0]!.done = true;
++    torrent.emit("idle");
++    expect(onDone).not.toHaveBeenCalled();
++    torrent.files[2]!.done = true;
++    torrent.emit("idle");
++    torrent.emit("idle");
++    expect(onDone).toHaveBeenCalledTimes(1);
++    engine.destroy();
++  });
++
++  it("never finishes on idle before the torrent is ready", async () => {
++    const onDone = vi.fn();
++    const { engine, torrent } = await engineWith([0], { onDone });
++    torrent.giveMetadata([10, 20]);
++    torrent.files[0]!.done = true;
++    torrent.emit("idle");
++    expect(onDone).not.toHaveBeenCalled();
++    engine.destroy();
++  });
++
++  it("never finishes an empty choice", async () => {
++    const onDone = vi.fn();
++    const { engine, torrent } = await engineWith([], { onDone });
++    torrent.giveMetadata([10, 20]);
++    torrent.ready = true;
++    torrent.emit("idle");
++    expect(onDone).not.toHaveBeenCalled();
++    engine.destroy();
++  });
++
++  // idle follows done on a torrent whose choice covers every file; one finish.
++  it("does not finish twice when the choice covers every file", async () => {
++    const onDone = vi.fn();
++    const { engine, torrent } = await engineWith([0, 1], { onDone });
++    torrent.giveMetadata([10, 20]);
++    torrent.ready = true;
++    for (const f of torrent.files) f.done = true;
++    torrent.done = true;
++    torrent.emit("done");
++    torrent.emit("idle");
++    expect(onDone).toHaveBeenCalledTimes(1);
++    engine.destroy();
++  });
++
++  it("ignores idle on a torrent with no choice, where done is the signal", async () => {
++    const onDone = vi.fn();
++    const { engine, torrent } = await engineWith(undefined, { onDone });
++    torrent.giveMetadata([10, 20]);
++    torrent.ready = true;
++    torrent.files[0]!.done = true;
++    torrent.emit("idle");
++    expect(onDone).not.toHaveBeenCalled();
++    engine.destroy();
++  });
++});
++
++describe("TorrentEngine file selection: changing it", () => {
++  // Deselecting a file can cut a piece it shares with a wanted neighbour out of
++  // the selection, so the wanted files are selected again afterwards.
++  it("deselects the unwanted files first, then selects the wanted ones", async () => {
++    const { engine, torrent } = await engineWith([0, 1, 2]);
++    torrent.giveMetadata([10, 20, 30]);
++    torrent.ready = true;
++    calls = [];
++    engine.select("id", [0, 2]);
++    expect(calls).toEqual(["deselect 1", "select 0", "select 2"]);
++    engine.destroy();
++  });
++
++  it("selects every file for a null choice", async () => {
++    const { engine, torrent } = await engineWith([0]);
++    torrent.giveMetadata([10, 20]);
++    torrent.ready = true;
++    calls = [];
++    engine.select("id", undefined);
++    expect(calls).toEqual(["select 0", "select 1"]);
++    expect(engine.stats("id")?.total).toBe(30);
++    engine.destroy();
++  });
++
++  // Attached without deselect, the verify pass still to run would re-select
++  // the pieces of every file, so the torrent is attached again, deselected.
++  it("re-attaches a torrent that started with everything and has not finished checking", async () => {
++    const { engine, torrent } = await engineWith(undefined);
++    torrent.giveMetadata([10, 20, 30]);
++    engine.select("id", [1]);
++    expect(torrent.destroyed).toBe(true);
++    expect(added).toHaveLength(2);
++    expect(added[1]!.opts).toMatchObject({ deselect: true });
++    added[1]!.torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual(["select 1"]);
++    engine.destroy();
++  });
++
++  it("changes a ready torrent that started with everything in place", async () => {
++    const { engine, torrent } = await engineWith(undefined);
++    torrent.giveMetadata([10, 20, 30]);
++    torrent.ready = true;
++    engine.select("id", [1]);
++    expect(added).toHaveLength(1);
++    expect(calls).toEqual(["deselect 0", "deselect 2", "select 1"]);
++    engine.destroy();
++  });
++
++  // Before metadata a deselected torrent has no files to touch; the choice is
++  // applied when they arrive.
++  it("keeps the new choice for metadata that has not arrived yet", async () => {
++    const { engine, torrent } = await engineWith([]);
++    engine.select("id", [2]);
++    expect(added).toHaveLength(1);
++    torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual(["select 2"]);
++    engine.destroy();
++  });
++
++  // A network rebuild re-attaches from the registration, which must carry the
++  // latest choice.
++  it("remembers the choice for a torrent that is registered but not attached", async () => {
++    const { TorrentEngine } = await import("./engine");
++    const engine = new TorrentEngine();
++    expect(engine.select("nope", [1])).toBe(false);
++    engine.add("id", MAGNET, "/downloads", {}, undefined, [0]);
++    expect(engine.select("id", [1])).toBe(true);
++    engine.reconfigure({ peerPort: 51413 });
++    // The rebuild waits for the old client to let go of its sockets.
++    await new Promise((r) => setTimeout(r, 0));
++    expect(added).toHaveLength(2);
++    const latest = added.at(-1)!;
++    expect(latest.opts).toMatchObject({ deselect: true });
++    latest.torrent.giveMetadata([10, 20]);
++    expect(calls).toEqual(["select 1"]);
++    engine.destroy();
++  });
++});
++
++describe("TorrentEngine file selection: numbers", () => {
++  it("counts only the chosen files in progress, size and time remaining", async () => {
++    const { engine, torrent } = await engineWith([0, 2]);
++    torrent.giveMetadata([100, 200, 300]);
++    torrent.ready = true;
++    torrent.progress = 0.9;
++    torrent.downloaded = 540;
++    torrent.files[0]!.downloaded = 100;
++    torrent.files[0]!.done = true;
++    torrent.files[2]!.downloaded = 100;
++    torrent.downloadSpeed = 50;
++    const s = engine.stats("id")!;
++    expect(s.total).toBe(400);
++    expect(s.downloaded).toBe(200);
++    expect(s.progress).toBe(0.5);
++    expect(s.timeRemaining).toBe(4000);
++    engine.destroy();
++  });
++
++  // webtorrent's file.downloaded subtracts a whole piece from a file that ends
++  // on a piece boundary, so a done file counts as its full length.
++  it("counts a done file whole and never past its length", async () => {
++    const { engine, torrent } = await engineWith([0, 1]);
++    torrent.giveMetadata([100, 200]);
++    torrent.files[0]!.done = true;
++    torrent.files[0]!.downloaded = 36;
++    torrent.files[1]!.downloaded = 999;
++    const s = engine.stats("id")!;
++    expect(s.downloaded).toBe(300);
++    expect(s.progress).toBe(1);
++    engine.destroy();
++  });
++
++  it("keeps the whole-torrent numbers when nothing was chosen", async () => {
++    const { engine, torrent } = await engineWith(undefined);
++    torrent.giveMetadata([100, 200]);
++    torrent.progress = 0.25;
++    torrent.downloaded = 75;
++    const s = engine.stats("id")!;
++    expect(s.total).toBe(300);
++    expect(s.downloaded).toBe(75);
++    expect(s.progress).toBe(0.25);
++    engine.destroy();
++  });
++
++  it("lists every file with its choice and progress, and only chosen paths for playlists", async () => {
++    const { engine, torrent } = await engineWith([1]);
++    expect(engine.files("id")).toBeNull();
++    torrent.giveMetadata([100, 200]);
++    torrent.files[1]!.downloaded = 50;
++    expect(engine.files("id")).toEqual([
++      { index: 0, path: "Pack/0.bin", length: 100, downloaded: 0, selected: false },
++      { index: 1, path: "Pack/1.bin", length: 200, downloaded: 50, selected: true },
++    ]);
++    expect(engine.filePaths("id")).toEqual(["Pack/1.bin"]);
++    expect(engine.files("missing")).toBeNull();
++    engine.destroy();
++  });
++});
+diff --git a/src/download/engine.ts b/src/download/engine.ts
+index 11d1b37..844d11d 100644
+--- a/src/download/engine.ts
++++ b/src/download/engine.ts
+@@ -1,4 +1,4 @@
+-import WebTorrent, { type Torrent } from "webtorrent";
++import WebTorrent, { type Torrent, type TorrentFile } from "webtorrent";
+ import {
+   clearBindAddress,
+   interfaceNames,
+@@ -27,14 +27,27 @@ export interface TorrentProgress {
+ 
+ export interface TorrentMeta {
+   name: string;
++  // Bytes to download: the chosen files' sizes when a choice was made.
+   total: number;
+   files: number;
++  // The choice in force once out-of-range indices are dropped; undefined means
++  // every file (including a choice that named no real file and was dropped).
++  selected?: number[];
+   // The .torrent metadata (piece hashes), available once metadata arrives. We
+   // persist it so a later re-seed can verify the on-disk file without having to
+   // re-fetch metadata from the swarm (which a bare magnet would require).
+   torrentFile?: Uint8Array;
+ }
+ 
++// One file of a torrent with metadata, for GET /files.
++export interface FileEntry {
++  index: number;
++  path: string;
++  length: number;
++  downloaded: number;
++  selected: boolean;
++}
++
+ export interface AddHandlers {
+   onMetadata?: (meta: TorrentMeta) => void;
+   // webtorrent has checked any pieces already on disk against their hashes and
+@@ -71,6 +84,9 @@ interface Registration {
+   dir: string;
+   handlers: AddHandlers;
+   announce?: string[];
++  // File indices to download; undefined means every file. Kept here so a
++  // network rebuild attaches with the latest choice.
++  selected?: number[];
+ }
+ 
+ // How long a torn-down client gets to release its sockets before the next one
+@@ -103,9 +119,23 @@ export function applyNetworkPatch(current: NetworkOptions, patch: NetworkPatch):
+   return next;
+ }
+ 
++function selectedLength(t: Torrent, selected: number[]): number {
++  return selected.reduce((sum, i) => sum + (t.files[i]?.length ?? 0), 0);
++}
++
++// webtorrent's file.downloaded subtracts a whole piece from a file that ends
++// exactly on a piece boundary, so a done file counts as its length, and no
++// file ever counts past it.
++function fileDownloaded(file: TorrentFile): number {
++  if (file.done) return file.length;
++  return Math.max(0, Math.min(file.length, file.downloaded || 0));
++}
++
+ export class TorrentEngine {
+   private client: WebTorrent | null = null;
+   private torrents = new Map<string, Torrent>();
++  // Torrents attached with webtorrent's deselect option (a choice existed).
++  private deselected = new WeakSet<Torrent>();
+   // Everything add()ed and not yet remove()d, live torrent or not. While the
+   // bound interface is down nothing is attached; when it is back, all of this
+   // is, with the handlers it was added with.
+@@ -344,12 +374,14 @@ export class TorrentEngine {
+     dir: string,
+     handlers: AddHandlers,
+     announce?: string[],
++    selected?: number[],
+   ): void {
+     const reg: Registration = {
+       source,
+       dir,
+       handlers,
+       ...(announce && announce.length > 0 ? { announce } : {}),
++      ...(selected ? { selected: [...selected] } : {}),
+     };
+     this.registry.set(id, reg);
+     if (!this.online || this.rebuilding) return;
+@@ -379,8 +411,16 @@ export class TorrentEngine {
+       // not construct is an error on this torrent, never an uncaught exception.
+       const client = this.ensureClient();
+       const source = typeof reg.source === "function" ? reg.source() : reg.source;
+-      const opts = reg.announce ? { path: reg.dir, announce: reg.announce } : { path: reg.dir };
++      // Only a chosen torrent starts deselected: without the option webtorrent
++      // selects everything and its startup check re-selects every missing
++      // piece. Leaving it off otherwise keeps BEP 53 so= magnets working.
++      const opts = {
++        path: reg.dir,
++        ...(reg.announce ? { announce: reg.announce } : {}),
++        ...(reg.selected ? { deselect: true } : {}),
++      };
+       torrent = client.add(source, opts);
++      if (reg.selected) this.deselected.add(torrent);
+     } catch (e) {
+       this.registry.delete(id);
+       reg.handlers.onError?.(message(e));
+@@ -389,14 +429,35 @@ export class TorrentEngine {
+     this.torrents.set(id, torrent);
+ 
+     const handlers = reg.handlers;
++    // A partial torrent never emits done; it finishes once, on the idle that
++    // follows its last chosen file.
++    let finished = false;
+     torrent.on("metadata", () => {
++      if (reg.selected) {
++        const files = torrent.files ?? [];
++        const wanted = reg.selected.filter((i) => i < files.length);
++        // Fail soft: a choice naming no real file downloads everything.
++        if (reg.selected.length > 0 && wanted.length === 0) delete reg.selected;
++        else reg.selected = wanted;
++        for (const [i, file] of files.entries()) {
++          if (!reg.selected || reg.selected.includes(i)) file.select();
++        }
++      }
+       handlers.onMetadata?.({
+         name: torrent.name,
+-        total: torrent.length,
++        total: reg.selected ? selectedLength(torrent, reg.selected) : torrent.length,
+         files: torrent.files?.length ?? 0,
++        ...(reg.selected ? { selected: [...reg.selected] } : {}),
+         torrentFile: torrent.torrentFile,
+       });
+     });
++    torrent.on("idle", () => {
++      const chosen = reg.selected;
++      if (finished || torrent.done || !torrent.ready || !chosen || chosen.length === 0) return;
++      if (!chosen.every((i) => torrent.files[i]?.done)) return;
++      finished = true;
++      handlers.onDone?.();
++    });
+     torrent.on("ready", () => {
+       handlers.onReady?.();
+     });
+@@ -458,9 +519,58 @@ export class TorrentEngine {
+   }
+ 
+   // A torrent's file paths relative to its download dir, top-level folder
+-  // included; empty before metadata arrives or once the torrent is gone.
++  // included; empty before metadata arrives or once the torrent is gone. Only
++  // chosen files are listed, so a playlist never points at a skipped stub.
+   filePaths(id: string): string[] {
+-    return (this.torrents.get(id)?.files ?? []).map((file) => file.path);
++    const chosen = this.registry.get(id)?.selected;
++    return (this.torrents.get(id)?.files ?? [])
++      .filter((_, i) => !chosen || chosen.includes(i))
++      .map((file) => file.path);
++  }
++
++  // Every file of an attached torrent with metadata; null otherwise.
++  files(id: string): FileEntry[] | null {
++    const t = this.torrents.get(id);
++    const files = t?.files;
++    if (!t || !files || files.length === 0) return null;
++    const chosen = this.registry.get(id)?.selected;
++    return files.map((file, index) => ({
++      index,
++      path: file.path,
++      length: file.length,
++      downloaded: fileDownloaded(file),
++      selected: !chosen || chosen.includes(index),
++    }));
++  }
++
++  // Change which files a torrent downloads; undefined means every file.
++  // Returns false for an id that was never added.
++  select(id: string, selected: number[] | undefined): boolean {
++    const reg = this.registry.get(id);
++    if (!reg) return false;
++    if (selected) reg.selected = [...selected];
++    else delete reg.selected;
++    const t = this.torrents.get(id);
++    if (!t) return true; // attached with the new choice when the client is back
++    if (!this.deselected.has(t) && !t.ready) {
++      // Started with everything and still checking: the check would re-select
++      // the pieces of every file, so attach again, deselected.
++      if (reg.selected) this.attach(id, reg);
++      return true;
++    }
++    const files = t.files ?? [];
++    if (files.length === 0) return true; // applied when metadata arrives
++    const wanted = (i: number): boolean => !reg.selected || reg.selected.includes(i);
++    if (reg.selected) reg.selected = reg.selected.filter((i) => i < files.length);
++    // Unwanted first: deselecting a file also drops a piece it shares with a
++    // wanted neighbour, and selecting the wanted ones afterwards restores it.
++    try {
++      for (const [i, file] of files.entries()) if (!wanted(i)) file.deselect();
++      for (const [i, file] of files.entries()) if (wanted(i)) file.select();
++    } catch {
++      // A torrent destroyed underneath us; the queue's next re-add uses reg.
++    }
++    return true;
+   }
+ 
+   stats(id: string): TorrentProgress | null {
+@@ -487,6 +597,15 @@ export class TorrentEngine {
+       peers = t.numPeers || 0;
+       timeRemaining = typeof t.timeRemaining === "number" && !isNaN(t.timeRemaining) ? t.timeRemaining : Infinity;
+       name = t.name || "";
++      // A choice makes the numbers relative to the chosen files: webtorrent's
++      // own progress, downloaded and length always count the whole torrent.
++      const chosen = this.registry.get(id)?.selected;
++      if (chosen && (t.files?.length ?? 0) > 0) {
++        total = selectedLength(t, chosen);
++        downloaded = chosen.reduce((sum, i) => sum + (t.files[i] ? fileDownloaded(t.files[i]) : 0), 0);
++        progress = total > 0 ? Math.min(1, downloaded / total) : 0;
++        timeRemaining = speed > 0 ? ((total - downloaded) / speed) * 1000 : Infinity;
++      }
+     } catch {
+       // Every stat is read inside this try on purpose: webtorrent getters can
+       // throw before metadata parses and on a torrent in an error state, and
+diff --git a/src/download/history.ts b/src/download/history.ts
+index 1f0cb8c..452be5a 100644
+--- a/src/download/history.ts
++++ b/src/download/history.ts
+@@ -18,6 +18,9 @@ export interface HistoryItem {
+   // API. Overrides the daemon-wide --seed-time; 0 means never stop seeding
+   // this one. Absent = inherit whatever the daemon was started with.
+   seedTimeMs?: number;
++  // The files that were downloaded, when not all of them; a re-seed verifies
++  // and serves only these.
++  selectedFiles?: number[];
+ }
+ 
+ const write = serializeWrites();
+diff --git a/src/download/queue.selection.test.ts b/src/download/queue.selection.test.ts
+new file mode 100644
+index 0000000..409fd13
+--- /dev/null
++++ b/src/download/queue.selection.test.ts
+@@ -0,0 +1,176 @@
++import { describe, it, expect, vi, beforeEach } from "vitest";
++import type { AddHandlers, TorrentMeta } from "./engine";
++import type { HistoryItem } from "./history";
++import type { QueueItem } from "./types";
++
++// The engine is stubbed to record what the queue hands it (the choice above
++// all) and to let a test fire the handlers webtorrent would.
++const added: { id: string; selected?: number[]; handlers: AddHandlers }[] = [];
++const selects: { id: string; selected?: number[] }[] = [];
++
++vi.mock("./engine", () => ({
++  message: (e: unknown) => String(e),
++  TorrentEngine: class {
++    add(id: string, _s: unknown, _d: string, handlers: AddHandlers, _a?: string[], selected?: number[]): void {
++      added.push({ id, handlers, ...(selected ? { selected } : {}) });
++    }
++    select(id: string, selected?: number[]): boolean {
++      selects.push({ id, ...(selected ? { selected } : {}) });
++      return true;
++    }
++    remove(): void {}
++    stats(): undefined {
++      return undefined;
++    }
++    filePaths(): string[] {
++      return [];
++    }
++    files(id: string): unknown {
++      return id === "pack" && filesAttached ? FILES : null;
++    }
++    destroy(): void {}
++  },
++}));
++
++let filesAttached = true;
++const FILES = [{ index: 0, path: "Pack/0.bin", length: 10, downloaded: 0, selected: true }];
++const savedQueues: QueueItem[][] = [];
++const savedHistories: HistoryItem[][] = [];
++
++vi.mock("./persist", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("./persist")>();
++  return {
++    ...actual,
++    torrentMetaExists: () => false,
++    saveTorrentMeta: async () => {},
++    saveQueue: async (items: QueueItem[]) => void savedQueues.push(structuredClone(items)),
++    saveSeeds: async () => {},
++  };
++});
++
++vi.mock("./history", async (importOriginal) => {
++  const actual = await importOriginal<typeof import("./history")>();
++  return { ...actual, saveHistory: async (items: HistoryItem[]) => void savedHistories.push(structuredClone(items)) };
++});
++
++const { DownloadQueue } = await import("./queue");
++
++const MAGNET = "magnet:?xt=urn:btih:0000000000000000000000000000000000000000";
++const META: TorrentMeta = { name: "Pack", total: 40, files: 3, selected: [0, 2] };
++
++beforeEach(() => {
++  added.length = 0;
++  selects.length = 0;
++  savedQueues.length = 0;
++  savedHistories.length = 0;
++});
++
++function queueWith(selectedFiles?: number[]) {
++  const q = new DownloadQueue({ playlist: false });
++  q.add({ id: "pack", name: "Pack", magnet: MAGNET, ...(selectedFiles ? { selectedFiles } : {}) }, "/data");
++  return q;
++}
++
++describe("DownloadQueue file selection", () => {
++  it("hands the choice to the engine and saves it with the item", () => {
++    const q = queueWith([0, 2]);
++    expect(added[0]?.selected).toEqual([0, 2]);
++    expect(q.getItems()[0]?.selectedFiles).toEqual([0, 2]);
++    expect(savedQueues.at(-1)?.[0]?.selectedFiles).toEqual([0, 2]);
++  });
++
++  it("adds without a choice exactly as before", () => {
++    const q = queueWith();
++    expect(added[0]).not.toHaveProperty("selected");
++    expect(q.getItems()[0]).not.toHaveProperty("selectedFiles");
++  });
++
++  it("takes the chosen size and the effective choice from the metadata", () => {
++    const q = queueWith([0, 2, 9]);
++    added[0]!.handlers.onMetadata?.(META);
++    expect(q.getItems()[0]).toMatchObject({ totalBytes: 40, files: 3, selectedFiles: [0, 2] });
++  });
++
++  // The engine dropped a choice that named no real file and downloads it all.
++  it("forgets a choice the engine dropped", () => {
++    const q = queueWith([7]);
++    added[0]!.handlers.onMetadata?.({ name: "Pack", total: 60, files: 3 });
++    expect(q.getItems()[0]).not.toHaveProperty("selectedFiles");
++    expect(q.getItems()[0]?.totalBytes).toBe(60);
++  });
++
++  it("restores a saved choice into the engine", () => {
++    const q = new DownloadQueue({ playlist: false });
++    const saved = { ...queueWith([1]).getItems()[0]! };
++    added.length = 0;
++    q.restore([saved]);
++    expect(added[0]?.selected).toEqual([1]);
++  });
++
++  // A restored partial seed must verify with its choice, or it would read as
++  // incomplete and trip the missing-file watch.
++  it("carries the choice into history and re-seeds with it", () => {
++    const q = queueWith([0, 2]);
++    added[0]!.handlers.onMetadata?.(META);
++    added[0]!.handlers.onDone?.();
++    const h = q.getHistory()[0]!;
++    expect(h).toMatchObject({ id: "pack", sizeBytes: 40, selectedFiles: [0, 2] });
++    expect(savedHistories.at(-1)?.[0]?.selectedFiles).toEqual([0, 2]);
++
++    const fresh = new DownloadQueue({ playlist: false });
++    fresh.restoreHistory([h]);
++    added.length = 0;
++    fresh.startSeeding(h);
++    expect(added[0]?.selected).toEqual([0, 2]);
++  });
++
++  it("changes the choice of a download in flight, in the engine and on disk", () => {
++    const q = queueWith([0]);
++    expect(q.selectFiles("pack", [0, 1])).toBe("ok");
++    expect(selects).toEqual([{ id: "pack", selected: [0, 1] }]);
++    expect(q.getItems()[0]?.selectedFiles).toEqual([0, 1]);
++    expect(savedQueues.at(-1)?.[0]?.selectedFiles).toEqual([0, 1]);
++  });
++
++  it("clears the choice with null", () => {
++    const q = queueWith([0]);
++    expect(q.selectFiles("pack", null)).toBe("ok");
++    expect(selects).toEqual([{ id: "pack" }]);
++    expect(q.getItems()[0]).not.toHaveProperty("selectedFiles");
++  });
++
++  it("only saves the choice of a paused download", () => {
++    const q = queueWith([0]);
++    q.pause("pack");
++    expect(q.selectFiles("pack", [2])).toBe("ok");
++    expect(selects).toEqual([]);
++    expect(savedQueues.at(-1)?.[0]?.selectedFiles).toEqual([2]);
++    added.length = 0;
++    q.resume("pack");
++    expect(added[0]?.selected).toEqual([2]);
++  });
++
++  it("refuses an index past the end once the file count is known", () => {
++    const q = queueWith([0]);
++    added[0]!.handlers.onMetadata?.(META);
++    expect(q.selectFiles("pack", [3])).toBe("invalid");
++    expect(selects).toEqual([]);
++  });
++
++  it("refuses a finished torrent and an unknown one", () => {
++    const q = queueWith([0, 2]);
++    added[0]!.handlers.onMetadata?.(META);
++    added[0]!.handlers.onDone?.();
++    expect(q.selectFiles("pack", [1])).toBe("finished");
++    expect(q.selectFiles("nope", [1])).toBe("not-found");
++  });
++
++  it("lists the files of a known torrent, null when the engine has none, undefined for a stranger", () => {
++    const q = queueWith([0]);
++    expect(q.fileList("pack")).toEqual(FILES);
++    filesAttached = false;
++    expect(q.fileList("pack")).toBeNull();
++    filesAttached = true;
++    expect(q.fileList("nope")).toBeUndefined();
++  });
++});
+diff --git a/src/download/queue.ts b/src/download/queue.ts
+index bad7cdd..e1681e6 100644
+--- a/src/download/queue.ts
++++ b/src/download/queue.ts
+@@ -1,5 +1,12 @@
+ import { EventEmitter } from "node:events";
+-import { TorrentEngine, message, type AddHandlers, type NetworkPatch, type ReconfigureResult } from "./engine";
++import {
++  TorrentEngine,
++  message,
++  type AddHandlers,
++  type FileEntry,
++  type NetworkPatch,
++  type ReconfigureResult,
++} from "./engine";
+ import type { NetworkStatus } from "./network";
+ import {
+   saveQueue,
+@@ -68,8 +75,12 @@ export interface AddInput {
+   // Stop seeding this long (ms) after it finishes; 0 = never. Undefined leaves
+   // the daemon-wide --seed-time in charge.
+   seedTimeMs?: number;
++  // File indices to download; undefined means every file.
++  selectedFiles?: number[];
+ }
+ 
++export type SelectFilesOutcome = "ok" | "not-found" | "finished" | "invalid";
++
+ export interface RestoreOptions {
+   // Safe mode: the previous boot died while restoring (see bootguard.ts), so
+   // bring every item back paused and start no engines. The list stays intact
+@@ -184,6 +195,7 @@ export class DownloadQueue extends EventEmitter {
+           error: undefined,
+           speed: 0,
+           ...(input.seedTimeMs !== undefined ? { seedTimeMs: input.seedTimeMs } : {}),
++          ...(input.selectedFiles !== undefined ? { selectedFiles: [...input.selectedFiles] } : {}),
+           ...(existing.dir === dir
+             ? {}
+             : { progress: 0, downloadedBytes: 0, eta: undefined }),
+@@ -202,6 +214,7 @@ export class DownloadQueue extends EventEmitter {
+           peers: 0,
+           addedAt: Date.now(),
+           ...(input.seedTimeMs !== undefined ? { seedTimeMs: input.seedTimeMs } : {}),
++          ...(input.selectedFiles !== undefined ? { selectedFiles: [...input.selectedFiles] } : {}),
+         };
+     // Respect the concurrent-download cap: start now if a slot is free, else
+     // hold the torrent as "queued" until one frees (see promote()).
+@@ -235,7 +248,7 @@ export class DownloadQueue extends EventEmitter {
+       // shipped with, so passing them explicitly is what keeps that merge from
+       // being undone on resume. webtorrent dedupes announce internally.
+       const announce = [...(trackersOf(item.magnet) ?? []), ...this.trackers];
+-      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce);
++      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce, item.selectedFiles);
+     } catch (e) {
+       // engine.add routes webtorrent's own synchronous failures through
+       // onError, so the only throw that reaches here is the client failing to
+@@ -289,8 +302,13 @@ export class DownloadQueue extends EventEmitter {
+         const it = this.items.get(id);
+         if (!it) return; // the rest only matters while still downloading
+         if (meta.name) it.name = meta.name;
+-        if (meta.total) it.totalBytes = meta.total;
++        // With a choice the total is the chosen bytes, and may be 0 (none yet).
++        if (meta.total || meta.selected) it.totalBytes = meta.total;
+         it.files = meta.files;
++        // The engine drops indices past the end, or the whole choice when it
++        // named no real file.
++        if (meta.selected) it.selectedFiles = meta.selected;
++        else delete it.selectedFiles;
+         this.changed();
+         void this.persist();
+       },
+@@ -488,6 +506,33 @@ export class DownloadQueue extends EventEmitter {
+     else if (it.status === "paused") this.resume(id);
+   }
+ 
++  // Change which files an unfinished download fetches; null means every file.
++  // A downloading item changes in place, any other unfinished one just keeps
++  // the choice for when it starts. A finished torrent's files are settled.
++  selectFiles(id: string, selected: number[] | null): SelectFilesOutcome {
++    const it = this.items.get(id);
++    if (!it) {
++      const finished = this.seeds.has(id) || this.history.some((h) => h.id === id);
++      return finished ? "finished" : "not-found";
++    }
++    if (selected && it.files !== undefined && selected.some((i) => i >= it.files!)) return "invalid";
++    if (selected) it.selectedFiles = [...new Set(selected)].sort((a, b) => a - b);
++    else delete it.selectedFiles;
++    if (it.status === "downloading") this.engine.select(id, it.selectedFiles);
++    this.changed();
++    void this.persist();
++    return "ok";
++  }
++
++  // A torrent's files: the list while it is attached with metadata, null for
++  // a known torrent that is paused or still fetching metadata, undefined for
++  // an id this queue has never seen.
++  fileList(id: string): FileEntry[] | null | undefined {
++    const known = this.items.has(id) || this.seeds.has(id) || this.history.some((h) => h.id === id);
++    if (!known) return undefined;
++    return this.engine.files(id);
++  }
++
+   exportTorrentFile(id: string): Promise<string | null> {
+     const it = this.items.get(id) ?? this.seeds.get(id) ?? this.history.find((h) => h.id === id);
+     if (!it) return Promise.resolve(null);
+@@ -663,7 +708,7 @@ export class DownloadQueue extends EventEmitter {
+     // file immediately, no swarm needed); fall back to the magnet otherwise.
+     const source = (): string => (torrentMetaExists(h.id) ? torrentMetaPath(h.id) : h.magnet);
+     try {
+-      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), this.trackers);
++      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), this.trackers, h.selectedFiles);
+     } catch {
+       // Same narrow case as startEngine: only a client that won't construct
+       // lands here. Leave the seed paused so it stays visible and resumable.
+@@ -817,6 +862,7 @@ export class DownloadQueue extends EventEmitter {
+       dir: it.dir,
+       completedAt: Date.now(),
+       ...(it.seedTimeMs !== undefined ? { seedTimeMs: it.seedTimeMs } : {}),
++      ...(it.selectedFiles !== undefined ? { selectedFiles: it.selectedFiles } : {}),
+     };
+     this.history = [rec, ...this.history.filter((h) => h.id !== it.id)].slice(0, HISTORY_MAX);
+     void saveHistory(this.history).catch(() => {});
+diff --git a/src/download/types.ts b/src/download/types.ts
+index fc87329..c4ebcf1 100644
+--- a/src/download/types.ts
++++ b/src/download/types.ts
+@@ -38,4 +38,6 @@ export interface QueueItem {
+   addedAt: number;
+   // Carried from add() into the history entry on completion (see HistoryItem).
+   seedTimeMs?: number;
++  // File indices to download; absent means every file, empty means none yet.
++  selectedFiles?: number[];
+ }
+diff --git a/src/webtorrent.d.ts b/src/webtorrent.d.ts
+index e07af76..1f0b473 100644
+--- a/src/webtorrent.d.ts
++++ b/src/webtorrent.d.ts
+@@ -5,6 +5,11 @@ declare module "webtorrent" {
+     name: string;
+     path: string;
+     length: number;
++    // Bytes of this file verified or in flight, boundary pieces included.
++    downloaded: number;
++    done: boolean;
++    select(priority?: number): void;
++    deselect(): void;
+   }
+ 
+   interface Wire {
+@@ -40,6 +45,8 @@ declare module "webtorrent" {
+   interface TorrentOptions {
+     path?: string;
+     announce?: string[];
++    // Start with no pieces selected; files are then picked with file.select().
++    deselect?: boolean;
+   }
+ 
+   interface WebTorrentOptions {
