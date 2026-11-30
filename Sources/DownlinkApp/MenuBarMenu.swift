@@ -31,6 +31,12 @@ struct MenuBarMenu: View {
         Button("Pause All") { model.apply(.pause, to: ids) }.disabled(!model.can(.pause, ids))
         Button("Resume All") { model.apply(.resume, to: ids) }.disabled(!model.can(.resume, ids))
         Divider()
+        if let version = model.appUpdater.offeredVersion {
+            Button("Update to Downlink \(version)…") { AppUpdateActions.showWhatsNew(ui) { show("main") } }
+        } else {
+            Button("Check for Updates…") { AppUpdateActions.checkNow(model, ui) { show("main") } }
+                .disabled(model.appUpdater.checking)
+        }
         Button("Quit Downlink") { NSApp.terminate(nil) }
     }
 

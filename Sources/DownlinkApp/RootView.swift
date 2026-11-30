@@ -8,6 +8,17 @@ struct RootView: View {
     @Environment(\.windowState) private var ui
 
     var body: some View {
+        @Bindable var ui = ui
+        VStack(spacing: 0) {
+            AppUpdateBanner()
+            phaseContent
+        }
+        .toolbar { TransferToolbar(model: model, ui: ui) }
+        .toolbar(removing: .title)
+        .sheet(isPresented: $ui.showingAppUpdate) { AppUpdateSheet() }
+    }
+
+    @ViewBuilder private var phaseContent: some View {
         Group {
             switch model.toolPhase {
             case .locating:
@@ -22,7 +33,6 @@ struct RootView: View {
                 }
             }
         }
-        .toolbar { TransferToolbar(model: model, ui: ui) }
-        .toolbar(removing: .title)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

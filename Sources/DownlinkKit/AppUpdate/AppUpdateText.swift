@@ -40,3 +40,35 @@ public enum AppUpdateText {
         }
     }
 }
+
+extension AppUpdateText {
+    /// "Downloading Downlink 1.2.1… 23 of 68 MB" (decimal megabytes, as Finder counts).
+    public static func downloading(_ manifest: UpdateManifest, received: Int64) -> String {
+        "Downloading Downlink \(manifest.version)… \(received / 1_000_000) of \(max(manifest.dmg.size / 1_000_000, 1)) MB"
+    }
+}
+
+/// The release notes as the What's New sheet shows them: "- " lines become bullets, heading
+/// marks go, inline markdown (bold, links, code) renders. Notes are fixed when the release is
+/// built and came in signed.
+public enum ReleaseNotes {
+    public static func display(_ notes: String) -> AttributedString {
+        var result = AttributedString()
+        let lines = notes.split(separator: "\n", omittingEmptySubsequences: false)
+        for (index, raw) in lines.enumerated() {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            var prefix = ""
+            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                prefix = "•  "
+                line.removeFirst(2)
+            } else if let match = line.wholeMatch(of: /#{1,6}\s+(.*)/) {
+                line = String(match.1)
+            }
+            let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            result += AttributedString(prefix)
+            result += (try? AttributedString(markdown: line, options: options)) ?? AttributedString(line)
+            if index < lines.count - 1 { result += AttributedString("\n") }
+        }
+        return result
+    }
+}

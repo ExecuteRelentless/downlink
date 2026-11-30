@@ -17,6 +17,9 @@ struct TransferCommands: Commands {
     private var running: Bool { model.enginePhase == .running }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { AppUpdateActions.checkNow(model, ui) { openWindow(id: "main") } }
+        }
         CommandGroup(replacing: .newItem) {
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }
                 .keyboardShortcut("o")

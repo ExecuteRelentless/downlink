@@ -41,6 +41,8 @@ final class MainWindowState {
     var filterText = ""
     /// Find Torrents shows in the main window instead of the list (owner 2026-11-29: no separate window).
     var showingSearch = false
+    /// What's New for a Downlink update (the app itself, not torlink).
+    var showingAppUpdate = false
     var addSheet: AddRequest?
     var pendingRemoval: PendingRemoval?
     var quickLookURL: URL?

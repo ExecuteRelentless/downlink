@@ -121,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let model = self?.model else { return }
                 Task { await model.rescanVolumes() }
+                Task { await model.appUpdater.checkIfDue() }
             }
         }
     }
@@ -138,6 +139,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onFinished = { _ in NSSound(named: "Glass")?.play() }
         observeAlerts()
         observeVolumes()
+        // Downlink's own updates start now, never waiting for the engine: an update is how a
+        // damaged bundle gets fixed.
+        model.appUpdater.onRestart = { NSApp.terminate(nil) }
+        Task { await model.appUpdater.start() }
         // Poll slower while no window can be seen (minimised, hidden, covered).
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
@@ -154,16 +159,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // A second request while the first is shutting down: the first one's reply ends the app.
         guard !quitting else { return .terminateCancel }
-        if model.activeDownloadCount > 0 {
-            let alert = NSAlert()
-            alert.messageText = "Quit Downlink?"
-            alert.informativeText = "Downloads pause and pick up next time. Sharing stops while Downlink is closed."
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else {
-                if mainWindow?.isVisible != true { reopenWindow?() }
-                return .terminateCancel
-            }
+        // Restart to Update already asked, and its swap helper is waiting for this process to end.
+        if !model.appUpdater.restartConfirmed, let prompt = QuitPrompt.quit(activeDownloads: model.activeDownloadCount),
+           !AppUpdateActions.confirm(prompt) {
+            if mainWindow?.isVisible != true { reopenWindow?() }
+            return .terminateCancel
         }
         quitting = true
         // If the main thread is stuck (a drive that stopped answering froze a system panel, owner
