@@ -21,7 +21,7 @@ Or, in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Downlink.
 ## What's inside
 
 - **Node.js 24** from nodejs.org (`Contents/Helpers/node`, arm64 and x86_64), with its nodejs.org signature intact.
-- **torlnk**, pinned by `engine/package-lock.json`, in `Contents/Resources/engine`.
+- **torlnk**, pinned by `engine/package-lock.json`, in `Contents/Resources/engine`. Its own code is rebuilt from torlink's source at the pinned commit with Downlink's patches applied (`engine/patches`, which add per-file selection to `serve`), so it is torlink modified by Downlink; `Contents/Resources/licenses/TORLINK-PATCHES.txt` names the commit and the patches, which ship beside it.
 - **npm** from the same Node release, in `Contents/Resources/npm`; it installs engine updates.
 - Licences: `Contents/Resources/licenses` holds Node's licence and `THIRD_PARTY_NOTICES.txt` for every bundled package (Settings > Acknowledgements opens it).
 
@@ -53,12 +53,13 @@ scripts/build-app.sh debug      # build.nosync/Downlink (Debug).app, this Mac's 
 scripts/build-app.sh release    # build.nosync/Downlink.app, universal, id com.executerelentless.downlink
 scripts/make-release.sh --notes-file notes.md  # DMG, .sha256 and signed update.json; prints the gh release command
 ARCHS=arm64 scripts/make-release.sh   # thin Apple silicon DMG
-scripts/bump-engine.sh 1.12.0 [24.23.0]  # pin a new torlnk (and node), regenerate the lockfile
+scripts/bump-engine.sh 1.12.0 [24.23.0]  # pin a new torlnk (and node), regenerate the lockfile, check the patches apply
+scripts/torlink-src.sh test     # patched torlink source: typecheck and vitest (refresh rewrites engine/patches)
 swift scripts/make-icon.swift   # redraws Support/AppIcon.icns
 ```
 
 - **Cache.** Downloads, the staged engine and the signing copy live in `~/Library/Caches/Downlink/build` (or `$DOWNLINK_BUILD_CACHE`); the newest staged engine is `engine/current`. Output goes to `build.nosync/` so iCloud doesn't sync it.
-- **Payload.** `make-engine.sh` runs `npm ci --ignore-scripts` with no user or global npm config, then `bundletool prune` (by pattern: `node-datachannel`, torlnk's `preview`, `.bin`, non-darwin prebuilds, `*.bare`, `*.map`, type declarations), `bundletool notices` (fails on a licence outside the allowlist) and `bundletool manifest` (`engine.json`, and fails below the app's minimum torlnk).
+- **Payload.** `make-engine.sh` runs `npm ci --ignore-scripts` with no user or global npm config, then builds torlnk's `dist/` from source (`torlink-src.sh build`: the commit pinned in `engine/versions.env`, `engine/patches` applied with `git am`, torlink's own lockfile for its build tools, typecheck, tsup) over the npm one, then `bundletool prune` (by pattern: `node-datachannel`, torlnk's `preview`, `.bin`, non-darwin prebuilds, `*.bare`, `*.map`, type declarations), `bundletool notices` (fails on a licence outside the allowlist) and `bundletool manifest` (`engine.json` with the engine's `features`, and fails below the app's minimum torlnk). Built unpatched, the source reproduces npm's `dist/index.js` byte for byte (checked once for 1.11.1; `cli.cjs` and `webrtc-stub.mjs` differ only in npm's CRLF line endings).
 - **Signing.** The native addons and the app are ad-hoc signed; node is left untouched. The bundle is signed in the cache, because iCloud's file provider tags folders under `~/Documents`, then copied to `build.nosync`. The cache copy (the one in the DMG) verifies with `codesign --verify --deep --strict`; the `build.nosync` copy only without `--strict`, because the file provider keeps tagging its folder. `spctl` rejects it, which is expected without notarisation.
 - `swift run` has no bundle: set `DOWNLINK_NODE` and `DOWNLINK_ENGINE` (an engine folder, such as `~/Library/Caches/Downlink/build/engine/current/Resources/engine`) to run one; updates are then off.
 

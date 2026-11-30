@@ -89,6 +89,21 @@ struct BundledEngineSmokeTests {
         #expect(await engine.stop() == .exited(code: 0))
     }
 
+    /// The patched engine says what it can do, and `engine.json` says the same.
+    @Test(.timeLimit(.minutes(1)))
+    func healthFeaturesMatchTheManifest() async throws {
+        let manifest = try EngineManifest.read(StagedPayload.engine)
+        #expect(manifest.features == ["file-selection"])
+        let engine = EngineProcess(config: EngineConfig(
+            node: StagedPayload.node, cli: StagedPayload.cli, environment: env,
+            downloadDir: dir.path("downloads"), pidFile: dir.path("engine.pid")))
+        let endpoint = try await engine.start()
+        let pid = await engine.enginePid
+        defer { if let pid { kill(pid, SIGKILL) } }
+        #expect(try await DownlinkAPI(endpoint: endpoint).health().features == manifest.features)
+        #expect(await engine.stop() == .exited(code: 0))
+    }
+
     /// The updater's real self-test, on an engine known to be good, and with a wrong version.
     @Test(.timeLimit(.minutes(1)))
     func theUpdaterSelfTestPassesTheStagedEngine() async throws {

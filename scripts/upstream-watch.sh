@@ -5,7 +5,9 @@
 #      working copy),
 #   2. installs the newest torlnk release from npm into a temp prefix and runs
 #      the app's tests against it, so a torlink change that breaks the app
-#      shows up before anyone presses Update.
+#      shows up before anyone presses Update,
+#   3. checks that engine/patches still apply to that release's tag, so a
+#      rebase is known about before the next pin bump.
 # A failure posts a macOS notification; everything is logged to
 # ~/Library/Logs/Downlink/upstream-watch.log.
 #
@@ -47,3 +49,17 @@ DOWNLINK_TEST_TORLNK="$TMP/node_modules/.bin/torlnk" swift test >"$TMP/test.log"
   fail "Downlink tests fail against $LATEST"
 }
 say "tests pass against $LATEST: $(grep -E 'Test run with' "$TMP/test.log" | tail -1)"
+
+# The bundled torlnk carries engine/patches; a release they no longer apply to needs a rebase.
+TORLINK_REPO="$(sed -n 's/^TORLINK_REPO=//p' "$WORK/repo/engine/versions.env")"
+TAGS="$(git ls-remote "$TORLINK_REPO" "refs/tags/v$LATEST" "refs/tags/v$LATEST^{}")" || fail "could not list torlink's tags"
+TAG_COMMIT="$(echo "$TAGS" | awk '/\^\{\}$/ { print $1 }')"
+[ -n "$TAG_COMMIT" ] || TAG_COMMIT="$(echo "$TAGS" | awk 'NR == 1 { print $1 }')"
+[ -n "$TAG_COMMIT" ] || fail "torlink has no tag v$LATEST"
+git init -q "$TMP/src" && git -C "$TMP/src" fetch -q --depth 1 "$TORLINK_REPO" "$TAG_COMMIT" \
+  && git -C "$TMP/src" -c advice.detachedHead=false checkout -q FETCH_HEAD || fail "could not fetch torlink v$LATEST"
+for PATCH in "$WORK/repo"/engine/patches/*.patch; do
+  [ -f "$PATCH" ] || continue
+  git -C "$TMP/src" apply --check "$PATCH" || fail "$(basename "$PATCH") needs a rebase onto torlink $LATEST"
+done
+say "engine/patches apply to torlink $LATEST ($TAG_COMMIT)"

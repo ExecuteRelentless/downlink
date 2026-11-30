@@ -7,12 +7,16 @@ public struct EngineManifest: Codable, Equatable, Sendable {
     public var node: String
     public var npm: String
     public var archs: [String]
+    /// What the engine's `serve` API can do beyond the basics (`/health` `features`), such as
+    /// "file-selection". Absent in folders written before engines advertised any.
+    public var features: [String]?
 
-    public init(torlnk: String, node: String, npm: String, archs: [String]) {
+    public init(torlnk: String, node: String, npm: String, archs: [String], features: [String]? = nil) {
         self.torlnk = torlnk
         self.node = node
         self.npm = npm
         self.archs = archs
+        self.features = features
     }
 
     public static let fileName = "engine.json"

@@ -4,7 +4,7 @@ import DownlinkKit
 
 // bundletool notices <out-file> <root>...    THIRD_PARTY_NOTICES.txt for every package under the roots
 // bundletool prune <engine-dir>              drop what the bundled engine never loads
-// bundletool manifest <engine-dir> <node-version> <npm-dir> <arch>[,<arch>]
+// bundletool manifest <engine-dir> <node-version> <npm-dir> <arch>[,<arch>] [<feature>[,<feature>]]
 // bundletool update-keygen                   print a new update signing key: private hex, then public base64
 // bundletool update-sign --dmg <path> --version <v> --build <b> --min-os <v> [--notes <file>] --out <update.json>
 //                                            private key hex on stdin; checked against UpdateTrust.publicKeys
@@ -37,10 +37,12 @@ do {
     case ("prune", 2):
         let report = try Prune.run(URL(fileURLWithPath: args[1]))
         print("prune: removed \(report.removed) items, \(report.bytes / 1_000_000) MB")
-    case ("manifest", 5):
+    case ("manifest", 5...6):
+        let features = args.count == 6 ? args[5].split(separator: ",").map(String.init) : nil
         let manifest = try Manifest.write(engine: URL(fileURLWithPath: args[1]), node: args[2],
-                                          npm: URL(fileURLWithPath: args[3]), archs: args[4].split(separator: ",").map(String.init))
-        print("manifest: torlnk \(manifest.torlnk), node \(manifest.node), npm \(manifest.npm), \(manifest.archs.joined(separator: "+"))")
+                                          npm: URL(fileURLWithPath: args[3]), archs: args[4].split(separator: ",").map(String.init),
+                                          features: features)
+        print("manifest: torlnk \(manifest.torlnk), node \(manifest.node), npm \(manifest.npm), \(manifest.archs.joined(separator: "+")), features \((manifest.features ?? []).joined(separator: "+"))")
     case ("update-keygen", 1):
         let pair = UpdateSigning.keygen()
         print(pair.privateHex)
@@ -64,7 +66,7 @@ do {
         try envelope.write(to: URL(fileURLWithPath: out), options: .atomic)
         print("update-sign: \(out) for Downlink \(version)")
     default:
-        fail("usage: bundletool notices <out> <root>... | prune <dir> | manifest <engine> <node> <npm-dir> <archs> | update-keygen | update-sign ...")
+        fail("usage: bundletool notices <out> <root>... | prune <dir> | manifest <engine> <node> <npm-dir> <archs> [features] | update-keygen | update-sign ...")
     }
 } catch {
     fail("\(error)")

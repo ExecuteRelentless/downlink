@@ -15,6 +15,9 @@ public struct Endpoint: Sendable, Equatable {
 public struct Health: Decodable, Sendable {
     public var ok: Bool
     public var version: String
+    /// Capabilities beyond the basics, such as "file-selection"; nil from an engine that
+    /// advertises none.
+    public var features: [String]?
 }
 
 public enum AddOutcome: String, Sendable, Equatable {
