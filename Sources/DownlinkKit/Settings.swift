@@ -67,4 +67,16 @@ public struct Settings {
         get { defaults.string(forKey: "lastStartedTorlnk").flatMap(SemVer.init(parsing:)) }
         nonmutating set { defaults.set(newValue?.description, forKey: "lastStartedTorlnk") }
     }
+
+    /// Settings' "Check for Downlink updates automatically"; on unless turned off.
+    public var autoCheckAppUpdates: Bool {
+        get { defaults.object(forKey: "autoCheckAppUpdates") as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: "autoCheckAppUpdates") }
+    }
+
+    /// The last Downlink update check, automatic or by hand.
+    public var lastAppUpdateCheck: Date? {
+        get { defaults.object(forKey: "lastAppUpdateCheck") as? Date }
+        nonmutating set { defaults.set(newValue, forKey: "lastAppUpdateCheck") }
+    }
 }
