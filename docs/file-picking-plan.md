@@ -1,5 +1,11 @@
 # Per-file selection plan
 
+**Status (2026-11-30): built** as planned, slices 0 to 11. Differences from the reading below, found by the vitest and loopback checks:
+- webtorrent's `file.downloaded` miscounts a file that ends exactly on a piece boundary (it subtracts a whole piece), so the engine counts a done file as its full length and clamps the rest; `verify-file-selection.ts` ends its torrent on a boundary to cover it.
+- The loopback check confirmed `deselect`, `idle`, `file.done` and `Selections.remove` behave as read; `lo0` binding works, so no `DOWNLINK_LOOPBACK_TESTS` gate was needed.
+- The installer's self-test now returns the engine's features (`SelfTestResult`) instead of an optional reason.
+- `upstream-watch.sh` checks the patches with `git apply --check` (git am has no check mode).
+
 ## Goal
 
 For a multi-file torrent, show its files and let the user pick which ones to download. Everything is selected by default. The bundled torlink carries a small patch that adds the selection API to `serve`, and the same change is offered upstream so the patch can go away later.
