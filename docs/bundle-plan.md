@@ -298,7 +298,7 @@ No UI tests. No network in the default suite.
 ## Out of scope
 
 - Developer ID signing and notarisation.
-- Auto-update of the app itself (Sparkle).
+- Auto-update of the app itself: now built in, see [self-update-plan.md](self-update-plan.md).
 - Self-move to Applications.
 - DMG background art.
 - Windows or Linux builds.

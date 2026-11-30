@@ -16,7 +16,7 @@ Download `Downlink-<version>.dmg` from the Releases page, open it and drag Downl
 2. Open System Settings > Privacy & Security. Under Security it says "“Downlink” was blocked to protect your Mac". Click Open Anyway (it is offered for about an hour).
 3. In "Open “Downlink”?", click Open Anyway, then enter your password or use Touch ID.
 
-Or, in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Downlink.app`. "Is damaged and can't be opened" means the download was cut short: download it again. Each new copy of the app repeats these steps and macOS asks again for Downloads and local-network access; engine updates inside the app don't. Opened straight from the disk image (or from a copy macOS moved to a temporary place), the app first asks to be moved to Applications; Continue Anyway also works.
+Or, in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Downlink.app`. "Is damaged and can't be opened" means the download was cut short: download it again. Each copy you download by hand repeats these steps; updates installed from inside the app (Downlink 1.2.0 and later) don't. macOS asks again for Downloads and local-network access after each new copy, and engine updates inside the app don't. Opened straight from the disk image (or from a copy macOS moved to a temporary place), the app first asks to be moved to Applications; Continue Anyway also works.
 
 ## What's inside
 
@@ -51,7 +51,7 @@ swift test                      # see Testing below
 scripts/make-engine.sh          # stage node, npm and the torlnk payload in the build cache
 scripts/build-app.sh debug      # build.nosync/Downlink (Debug).app, this Mac's arch, id com.executerelentless.downlink.debug
 scripts/build-app.sh release    # build.nosync/Downlink.app, universal, id com.executerelentless.downlink
-scripts/make-release.sh         # build.nosync/Downlink-<version>.dmg and .sha256; prints the gh release command
+scripts/make-release.sh --notes-file notes.md  # DMG, .sha256 and signed update.json; prints the gh release command
 ARCHS=arm64 scripts/make-release.sh   # thin Apple silicon DMG
 scripts/bump-engine.sh 1.12.0 [24.23.0]  # pin a new torlnk (and node), regenerate the lockfile
 swift scripts/make-icon.swift   # redraws Support/AppIcon.icns
@@ -72,6 +72,35 @@ Each download's `.torrent` is saved beside it (for a USB or online drive, once t
 
 All searches the 4 categories (games, movies, TV, anime) side by side and shows each one's results as it answers, because `torlnk search` prints nothing until its slowest source is done. Each source gets 8 seconds. Results come most seeded first, one row per torrent. A pasted release name with dots or underscores ("big.buck.bunny") is searched with spaces; a magnet link or info hash typed in the field is added instead of searched.
 
+## Updating Downlink
+
+Once a day Downlink sends one request to github.com for the latest release's `update.json`, which sends nothing about you. When a newer Downlink is out, a banner at the top of the window says so; What's New shows its notes. Nothing installs on its own:
+
+1. **Install** downloads the disk image in the background while you keep working (Cancel stops it).
+2. **Restart to Update** quits Downlink, puts the new copy in place of the old one with the same name, and reopens it. Downloads pause and pick up when it reopens. If any are running, it asks first.
+
+Every update is checked against the developer's signing key before the download starts, and the disk image must match the signed size and SHA-256 before it is opened. A replayed older release is never installed. The updated app opens without the Open Anyway steps, but macOS will probably ask again for access to your Downloads folder and local network.
+
+Settings > "Check for Downlink updates automatically" turns the daily check off; Downlink > Check for Updates… (also in the menu bar menu) asks at once. If macOS stops Downlink from replacing itself, the banner says how: turn on Downlink in System Settings > Privacy & Security > App Management, or open the disk image and drag Downlink to Applications. A copy running from the disk image, from a folder you can't write to, or with less than 700 MB free says so and links to the newest download instead.
+
+**Versions 1.1.0 and earlier have no updater.** Download 1.2.0 or later by hand once (the usual Open Anyway steps); after that, updates arrive in the app.
+
+The design is in [docs/self-update-plan.md](docs/self-update-plan.md).
+
+### Releasing (maintainer)
+
+1. Once only, with care: `scripts/make-update-key.sh` makes the Ed25519 signing key, stores it in the login keychain (service `downlink-update-signing-key`; `DOWNLINK_UPDATE_KEY_FILE=<path outside the repo>` stores it in a file instead), and prints the public key line for `Sources/DownlinkKit/AppUpdate/UpdateTrust.swift`. Back the private key up in a password manager: without it, every user has to update by hand once.
+2. Bump `APP_VERSION` (and `APP_BUILD`) in `engine/versions.env`. Every release must.
+3. Write the release notes in a markdown file. They are signed into `update.json`, so later edits on GitHub don't reach the app.
+4. `scripts/make-release.sh --notes-file notes.md` builds the universal DMG, its `.sha256` and `build.nosync/update.json`. It stops if there is no key, and `bundletool update-sign` refuses to write an `update.json` the app's own verifier wouldn't accept.
+5. Run the `gh release create` command it prints. The release must carry `update.json`, or the updater can't see it.
+
+**Key rotation.** Make the new key, list both public keys in `UpdateTrust.publicKeys`, and ship that release signed with the old key. Later releases are signed with the new one.
+
+**Rehearsal.** `DOWNLINK_UPDATE_BASE=file:///path/to/build.nosync/` (or an https URL) makes the app read `update.json` and the disk image from there; the signature check stays on. Open the installed app with it set, for example `DOWNLINK_UPDATE_BASE=file://$PWD/build.nosync/ /Applications/Downlink.app/Contents/MacOS/Downlink`. To rehearse with a throwaway key, sign with `DOWNLINK_UPDATE_KEY_FILE` and set `DOWNLINK_UPDATE_EXTRA_TRUST=<its public key>` for `make-release.sh`; the shipped app refuses such an `update.json`.
+
+Development builds have the updater off: `swift run` (no bundle), the Debug bundle id, or an empty `UpdateTrust.publicKeys`. Settings says which.
+
 ## Updating torlink
 
 Search sources are compiled into torlnk, so a new or fixed source arrives by updating torlnk. Once a day the app asks registry.npmjs.org for the latest version and, when it is newer, offers an Update button in the toolbar (it never updates on its own; Settings > Check Now asks at once). The update:
@@ -88,17 +117,19 @@ A version that fails its check is recorded and not offered again. One whose `eng
 - Downloads: `~/Downloads/Downlink` unless changed in Settings.
 - Drives: `destinations.json` (where each item was asked to go, and why the app paused it) and `Staging/` beside `engine/`.
 - Engine updates: `engine-updates/<version>/` (the newest two kept, plus `rejected.json`) and `engine-backups/<version>/` (state files saved before a newer engine's first start), beside `engine/`. npm's cache during an update: `~/Library/Caches/<bundle id>/npm`, emptied afterwards.
+- Downlink updates: `app-updates/` beside `engine/` holds the last verified `update.json`, the downloaded `Downlink-<version>.dmg` (and its `.part` while downloading), `swap.sh`, `install-result` and `install.log`. While Restart to Update runs, the new copy waits in a hidden `.Downlink-update-<id>.noindex` folder beside the app for a few seconds.
 - `DOWNLINK_STATE_DIR` and `DOWNLINK_DOWNLOAD_DIR` override both, for verification runs; `DOWNLINK_NODE` and `DOWNLINK_ENGINE` the engine.
 
 ## Testing
 
 `swift test` runs headless; it never opens a window and never touches `~/Downloads` or the app's real state.
 
-- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/DownlinkKitTests/Fixtures`), `SearchRunner` against `fake-torlnk.sh` run through a stand-in node, the engine resolver and store, the update installer against a fake npm, the launch fallback through `AppModel` with fake engines, the Node gate, install-location checks, bundletool's notices, prune and manifest on hand-made `node_modules`, `verify-sha256.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic, and the drives logic (classifier, checks, bencode reader, staging, relocation in temp dirs, volume planner and state-file edits). No test mounts a disk or touches `/Volumes`, `~/Library/CloudStorage` or iCloud.
+- **Unit tests** cover the decoders (real `torlnk search` capture in `Tests/DownlinkKitTests/Fixtures`), `SearchRunner` against `fake-torlnk.sh` run through a stand-in node, the engine resolver and store, the update installer against a fake npm, the launch fallback through `AppModel` with fake engines, the Node gate, install-location checks, bundletool's notices, prune and manifest on hand-made `node_modules`, `verify-sha256.sh`, and the pure merger, transfer list, filter, sort, row text, action planning, poll policy, formatting, magnet and locator logic, and the drives logic (classifier, checks, bencode reader, staging, relocation in temp dirs, volume planner and state-file edits). No test touches `/Volumes`, `~/Library/CloudStorage` or iCloud, and none mounts a disk unless asked (below).
+- **Downlink updater tests** sign manifests with keypairs made in the test (never the keychain) and cover the verifier, the version and macOS checks, the capped and hashed download, the install plan, the stager against fake `hdiutil`/`codesign`/`ditto`, `swap.sh` on temp dirs with a stub open command (swap, rollback, a move refused by a read-only parent, a still-running app, odd names), the detached launcher's file descriptors, the `AppUpdater` phase machine with fakes, and `bundletool update-sign` through the app's verifier. Nothing goes to the network, `/Applications` or `/usr/bin/open`. `DOWNLINK_DMG_TESTS=1 swift test --filter AppUpdateStager` also stages from a real 1 MB disk image mounted at a temp folder and detached.
 - **Engine tests** start a real `torlnk serve` from the staged payload (`scripts/make-engine.sh`) in temp dirs (no network: torlink only builds its torrent client on the first successful add). They include an engine restart with a new folder, the launch repair of an item on a missing drive, and a smoke suite: `--version` and the native prebuilds on every node slice this Mac can run (x86_64 under Rosetta), `serve` with `node-datachannel` pruned, and the updater's real self-test. They skip themselves until the payload is staged. Set `DOWNLINK_TEST_TORLNK=/path/to/torlnk` to run them against a different torlnk, say the newest npm release installed into a temp prefix; its node is `DOWNLINK_NODE`, else the staged node, else the first on PATH.
 - **Network tier**, off by default: `DOWNLINK_NETWORK_TESTS=1 swift test --filter NetworkTierTests`. It does one live search and downloads part of Big Buck Bunny into a temp dir, then deletes it. It can raise the macOS firewall or local-network prompt, so run it only when you mean to.
 
-After any test run, `pgrep -fl "torlnk.*serve|cli.cjs serve"` should print nothing.
+After any test run, `pgrep -fl "torlnk.*serve|cli.cjs serve|swap.sh"` should print nothing.
 
 ## Checking new torlink releases
 

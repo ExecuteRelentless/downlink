@@ -10,8 +10,8 @@ Downlink is free and not signed by Apple, so macOS asks you to confirm it once.
 4. In the "Open Downlink?" box, click Open Anyway, then enter your password
    or use Touch ID.
 
-You do this once for each copy of the app you download. Updates to torlink
-inside the app never ask again.
+You do this once for each copy of the app you download. Updates installed
+from inside Downlink (Check for Updates) and updates to torlink never ask again.
 
 If macOS says Downlink "is damaged and can't be opened", the download was
 cut short. Download it again.
