@@ -53,7 +53,7 @@ struct FilesFields: View {
     @ViewBuilder
     private func footer(_ shown: FileSelection) -> some View {
         if editable && shown.chosenCount == 0 {
-            Label("Check at least one file to keep downloading.", systemImage: "exclamationmark.circle")
+            Label("Check at least one file. Until you do, Downlink keeps getting the files it had.", systemImage: "exclamationmark.circle")
                 .foregroundStyle(.secondary)
         } else if !row.isUnfinished && row.isPartial {
             Text("Finished. To get other files, remove it from the list and add it again.")

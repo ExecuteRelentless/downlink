@@ -141,7 +141,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeVolumes()
         // Downlink's own updates start now, never waiting for the engine: an update is how a
         // damaged bundle gets fixed.
-        model.appUpdater.onRestart = { NSApp.terminate(nil) }
+        model.appUpdater.onRestart = {
+            // AppKit refuses to quit while a sheet is up ("App termination blocked by modal sheet":
+            // the owner's first real update, 2026-11-30, clicked from the What's New sheet).
+            // Close any sheet, then quit on the next turn of the run loop.
+            for window in NSApp.windows { while let sheet = window.attachedSheet { window.endSheet(sheet) } }
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+            // The swap helper waits 30 s for this process to end; never leave it waiting. The
+            // engine's lifeline pipe closes with us, so it still saves its state and stops.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 12) { _exit(0) }
+        }
         Task { await model.appUpdater.start() }
         // Poll slower while no window can be seen (minimised, hidden, covered).
         NotificationCenter.default.addObserver(
