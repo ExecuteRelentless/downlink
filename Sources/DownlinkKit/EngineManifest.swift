@@ -31,3 +31,9 @@ public struct EngineManifest: Codable, Equatable, Sendable {
         try encoder.encode(self).write(to: engine.appendingPathComponent(Self.fileName), options: .atomic)
     }
 }
+
+/// Names an engine advertises in `/health` `features` and `engine.json`.
+public enum EngineFeature {
+    /// `files` on /add, GET /files/<id> and the select-files control action.
+    public static let fileSelection = "file-selection"
+}

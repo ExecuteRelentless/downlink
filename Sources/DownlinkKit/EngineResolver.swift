@@ -7,11 +7,14 @@ public struct EngineCandidate: Equatable, Sendable {
     public var version: SemVer
     public var dir: URL
     public var origin: Origin
+    /// From `engine.json`; empty for a folder written before engines advertised any.
+    public var features: [String]
 
-    public init(version: SemVer, dir: URL, origin: Origin) {
+    public init(version: SemVer, dir: URL, origin: Origin, features: [String] = []) {
         self.version = version
         self.dir = dir
         self.origin = origin
+        self.features = features
     }
 
     public var cli: URL { EngineLayout.cli(in: dir) }
@@ -31,12 +34,13 @@ public enum EngineResolver {
     /// A newer major than the app was verified against: still run it, but say so.
     public static func isUntested(_ version: SemVer) -> Bool { version.major > minimumTorlnk.major }
 
-    /// Newest update, one previous update, then the bundled engine.
+    /// Newest update, one previous update, then the bundled engine. An update must have every
+    /// feature the bundled engine has, so an update can never take one away.
     public static func resolve(bundled: EngineCandidate?, updates: [EngineCandidate], rejected: Set<SemVer>,
                                minimum: SemVer = minimumTorlnk) -> EngineResolution {
         let usable: (EngineCandidate) -> Bool = { update in
             update.version >= minimum && !rejected.contains(update.version)
-                && bundled.map { update.version > $0.version } ?? true
+                && bundled.map { update.version > $0.version && Set($0.features).isSubset(of: update.features) } ?? true
         }
         let sorted = updates.sorted { $0.version > $1.version }
         let kept = Array(sorted.filter(usable).prefix(2))

@@ -11,6 +11,13 @@ public enum NodeGate {
     }
 }
 
+/// What the self-test found: the features the staged engine's `/health` reported, or why it
+/// failed.
+public enum SelfTestResult: Equatable, Sendable {
+    case passed(features: [String])
+    case failed(String)
+}
+
 public enum InstallOutcome: Equatable, Sendable {
     case installed(EngineCandidate)
     /// Nothing changed (npm failed, offline, no space): Try Again may work.
@@ -24,9 +31,8 @@ public enum InstallOutcome: Equatable, Sendable {
 /// Installs one torlnk version with the bundled npm into `engine-updates/`, from the Update
 /// button only: stage, npm install the exact version, check what landed, self-test, promote.
 public struct UpdateInstaller: Sendable {
-    /// Runs the staged engine (`node`, the engine folder, the expected version); nil when it
-    /// passed, else why it failed.
-    public typealias SelfTest = @Sendable (_ node: URL, _ engine: URL, _ version: SemVer) async -> String?
+    /// Runs the staged engine (`node`, the engine folder, the expected version).
+    public typealias SelfTest = @Sendable (_ node: URL, _ engine: URL, _ version: SemVer) async -> SelfTestResult
 
     public static let registry = "https://registry.npmjs.org/"
     public static let requiredSpace: Int64 = 300_000_000
@@ -107,15 +113,26 @@ public struct UpdateInstaller: Sendable {
         guard let landed = EngineStore.packageVersion(staging) else { return .failed(tail: "npm finished without installing torlnk.") }
         guard landed == version else { return .failed(tail: "npm installed torlnk \(landed) instead of \(version).") }
 
-        let reason = await selfTest(node, staging, version)
+        let check = await selfTest(node, staging, version)
         // A Cancel during the check makes it fail; that says nothing about the version.
         if Task.isCancelled { return .failed(tail: "The update was cancelled.") }
-        if let reason {
+        let features: [String]
+        switch check {
+        case .failed(let reason):
+            try? store.reject(version, reason: reason)
+            return .rejected(reason: reason)
+        case .passed(let found):
+            features = found
+        }
+        let missing = (base.features ?? []).filter { !features.contains($0) }
+        if !missing.isEmpty {
+            let reason = Self.missingFeatures(missing, version: version, kept: base.torlnk)
             try? store.reject(version, reason: reason)
             return .rejected(reason: reason)
         }
         do {
-            try EngineManifest(torlnk: version.description, node: base.node, npm: base.npm, archs: base.archs).write(to: staging)
+            try EngineManifest(torlnk: version.description, node: base.node, npm: base.npm, archs: base.archs,
+                               features: features.isEmpty ? nil : features).write(to: staging)
             return .installed(try store.promote(staging, version: version))
         } catch {
             return .failed(tail: error.localizedDescription)
@@ -123,28 +140,39 @@ public struct UpdateInstaller: Sendable {
     }
 }
 
+extension UpdateInstaller {
+    /// Why a release that lacks a bundled engine's feature is held back.
+    static func missingFeatures(_ missing: [String], version: SemVer, kept: String) -> String {
+        let what = missing == [EngineFeature.fileSelection] ? "file picking" : missing.joined(separator: ", ")
+        return "torlink \(version) doesn't include \(what) yet, so \(AppInfo.name) kept \(kept). A \(AppInfo.name) update will bring it."
+    }
+}
+
 /// The real self-test: `--version` prints the version, then `serve` reaches /health in a
-/// throwaway state folder and stops. No torrent is added, so nothing touches the network.
+/// throwaway state folder (its features are the result) and stops. No torrent is added, so
+/// nothing touches the network.
 public enum EngineSelfTest {
-    public static func run(node: URL, engine: URL, version: SemVer, home: URL) async -> String? {
+    public static func run(node: URL, engine: URL, version: SemVer, home: URL) async -> SelfTestResult {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("downlink-selftest-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let cli = EngineLayout.cli(in: engine)
         let env = Tools.childEnvironment(node: node, home: home, stateDir: dir.appendingPathComponent("state", isDirectory: true))
         guard let printed = await EngineProbe.torlnkVersion(node: node, cli: cli, environment: env) else {
-            return "--version did not answer"
+            return .failed("--version did not answer")
         }
-        guard printed == version else { return "--version printed \(printed), not \(version)" }
+        guard printed == version else { return .failed("--version printed \(printed), not \(version)") }
         let engine = EngineProcess(config: EngineConfig(
             node: node, cli: cli, environment: env,
             downloadDir: dir.appendingPathComponent("downloads", isDirectory: true),
             pidFile: dir.appendingPathComponent("engine.pid")))
+        let features: [String]
         do {
-            _ = try await engine.start()
+            let endpoint = try await engine.start()
+            features = (try? await DownlinkAPI(endpoint: endpoint).health().features ?? []) ?? []
         } catch {
-            return "serve did not become healthy"
+            return .failed("serve did not become healthy")
         }
         _ = await engine.stop()
-        return nil
+        return .passed(features: features)
     }
 }

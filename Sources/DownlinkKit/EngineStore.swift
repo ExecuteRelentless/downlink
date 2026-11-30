@@ -17,15 +17,16 @@ public struct EngineStore: Sendable {
             let dir = root.appendingPathComponent(name, isDirectory: true)
             guard let manifest = try? EngineManifest.read(dir), manifest.torlnk == name,
                   FileManager.default.fileExists(atPath: EngineLayout.cli(in: dir).path) else { return nil }
-            return EngineCandidate(version: version, dir: dir, origin: .update)
+            return EngineCandidate(version: version, dir: dir, origin: .update, features: manifest.features ?? [])
         }
     }
 
     /// An engine folder's version: its `engine.json`, else `node_modules/torlnk/package.json`
     /// (a developer's npm prefix has no manifest).
     public static func candidate(at dir: URL, origin: EngineCandidate.Origin) -> EngineCandidate? {
-        let version = (try? EngineManifest.read(dir)).flatMap { SemVer(parsing: $0.torlnk) } ?? packageVersion(dir)
-        return version.map { EngineCandidate(version: $0, dir: dir, origin: origin) }
+        let manifest = try? EngineManifest.read(dir)
+        let version = manifest.flatMap { SemVer(parsing: $0.torlnk) } ?? packageVersion(dir)
+        return version.map { EngineCandidate(version: $0, dir: dir, origin: origin, features: manifest?.features ?? []) }
     }
 
     /// `node_modules/torlnk/package.json`'s version.
@@ -59,7 +60,8 @@ public struct EngineStore: Sendable {
         } else {
             try FileManager.default.moveItem(at: staging, to: target)
         }
-        return EngineCandidate(version: version, dir: target, origin: .update)
+        let features = (try? EngineManifest.read(target))?.features ?? []
+        return EngineCandidate(version: version, dir: target, origin: .update, features: features)
     }
 
     public func remove(_ version: SemVer) {

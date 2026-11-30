@@ -32,6 +32,12 @@ extension KeyedDecodingContainer {
         number(key).flatMap { $0.isFinite ? Int64($0) : nil }
     }
 
+    /// File indices: an array of non-negative integers, else nil.
+    func indices(_ key: Key) -> [Int]? {
+        guard let list = (try? decodeIfPresent([Int].self, forKey: key)) ?? nil, list.allSatisfy({ $0 >= 0 }) else { return nil }
+        return list
+    }
+
     func string(_ key: Key) -> String? {
         (try? decodeIfPresent(String.self, forKey: key)) ?? nil
     }

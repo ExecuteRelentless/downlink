@@ -109,8 +109,9 @@ struct BundledEngineSmokeTests {
     func theUpdaterSelfTestPassesTheStagedEngine() async throws {
         let manifest = try EngineManifest.read(StagedPayload.engine)
         let version = try #require(SemVer(parsing: manifest.torlnk))
-        #expect(await EngineSelfTest.run(node: StagedPayload.node, engine: StagedPayload.engine, version: version, home: home) == nil)
+        #expect(await EngineSelfTest.run(node: StagedPayload.node, engine: StagedPayload.engine, version: version, home: home)
+            == .passed(features: manifest.features ?? []))
         #expect(await EngineSelfTest.run(node: StagedPayload.node, engine: StagedPayload.engine, version: SemVer(9, 9, 9), home: home)
-            == "--version printed \(version), not 9.9.9")
+            == .failed("--version printed \(version), not 9.9.9"))
     }
 }

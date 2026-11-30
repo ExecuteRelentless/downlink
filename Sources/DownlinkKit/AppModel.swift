@@ -57,6 +57,12 @@ public final class AppModel {
     /// A refusal or question about a destination; answer with `answer(_:)`.
     public private(set) var alert: DriveAlert?
     public private(set) var enginePhase: EnginePhase = .stopped
+    /// What the running engine's serve API can do beyond the basics (`/health` features),
+    /// read once per start. Empty for an engine that advertises none, such as an npm release
+    /// run through a developer override.
+    public private(set) var engineFeatures: Set<String> = []
+    /// Files can be picked only on an engine that says it can.
+    public var canPickFiles: Bool { engineFeatures.contains(EngineFeature.fileSelection) }
     /// torlink restored everything paused after a crashed start.
     public var showRecoveredBanner = false
 
@@ -399,7 +405,10 @@ public final class AppModel {
             // A Restart, folder change or update started another engine meanwhile.
             guard generation == engineGeneration else { _ = await engine.stop(); return }
             let api = DownlinkAPI(endpoint: endpoint)
+            let features = (try? await api.health(timeout: 2).features) ?? nil
+            guard generation == engineGeneration else { _ = await engine.stop(); return }
             self.api = api
+            engineFeatures = Set(features ?? [])
             enginePhase = .running
             // Links or files opened before the engine was up (a click that launched the app).
             let waiting = pendingOpens
@@ -504,6 +513,7 @@ public final class AppModel {
         let old = engine
         engine = nil
         enginePhase = .stopped
+        engineFeatures = []
         totals = .zero
         if let old { _ = await old.stop() }
     }

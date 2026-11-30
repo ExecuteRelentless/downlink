@@ -20,6 +20,27 @@ public struct Health: Decodable, Sendable {
     public var features: [String]?
 }
 
+/// One file of a torrent the engine has metadata for (`GET /files/<id>`).
+public struct EngineFile: Decodable, Equatable, Sendable {
+    public var index: Int
+    public var path: String
+    public var length: Int64
+    public var downloaded: Int64
+    public var selected: Bool
+
+    public init(index: Int, path: String, length: Int64, downloaded: Int64, selected: Bool) {
+        (self.index, self.path, self.length, self.downloaded, self.selected) = (index, path, length, downloaded, selected)
+    }
+}
+
+public enum EngineFiles {
+    /// The list, or nil while the engine has none (paused, or still fetching metadata).
+    public static func decode(_ data: Data) -> [EngineFile]? {
+        struct Payload: Decodable { var files: LossyArray<EngineFile>? }
+        return (try? JSONDecoder().decode(Payload.self, from: data))?.files?.elements
+    }
+}
+
 public enum AddOutcome: String, Sendable, Equatable {
     case added, duplicate
 }
@@ -101,21 +122,33 @@ public struct DownlinkAPI: Sendable {
     }
 
     /// `seedTime` is a duration ("1s") for this torrent's own seed limit, or nil to inherit.
+    /// `files` picks file indices (an engine with "file-selection"); nil downloads everything.
     @discardableResult
-    public func add(magnet: String, seedTime: String?) async throws -> AddResult {
-        try await add(["magnet": magnet], seedTime: seedTime)
+    public func add(magnet: String, seedTime: String?, files: [Int]? = nil) async throws -> AddResult {
+        try await add(["magnet": magnet], seedTime: seedTime, files: files)
     }
 
     /// Posts the .torrent's bytes as base64; serve never reads local paths from a caller.
     @discardableResult
-    public func add(torrent: Data, seedTime: String?) async throws -> AddResult {
-        try await add(["torrent": torrent.base64EncodedString()], seedTime: seedTime)
+    public func add(torrent: Data, seedTime: String?, files: [Int]? = nil) async throws -> AddResult {
+        try await add(["torrent": torrent.base64EncodedString()], seedTime: seedTime, files: files)
     }
 
-    private func add(_ body: [String: Any], seedTime: String?) async throws -> AddResult {
+    private func add(_ body: [String: Any], seedTime: String?, files: [Int]?) async throws -> AddResult {
         var body = body
         if let seedTime { body["seedTime"] = seedTime }
+        if let files { body["files"] = files }
         return AddResult.decode(try await send("POST", "/add", json: body))
+    }
+
+    /// A torrent's files, or nil while the engine has none to list.
+    public func files(id: String) async throws -> [EngineFile]? {
+        EngineFiles.decode(try await send("GET", "/files/\(id)"))
+    }
+
+    /// Changes an unfinished download's files; nil downloads every file.
+    public func selectFiles(id: String, _ files: [Int]?) async throws {
+        _ = try await send("POST", "/control", json: ["id": id, "action": "select-files", "files": files ?? NSNull()])
     }
 
     public func control(id: String, action: ControlAction) async throws {

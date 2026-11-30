@@ -12,8 +12,10 @@ public struct QueueFileItem: Decodable, Sendable, Equatable {
     public var error: String?
     /// Milliseconds since 1970.
     public var addedAt: Double?
+    /// File indices being downloaded; nil means every file, empty means none chosen yet.
+    public var selectedFiles: [Int]?
 
-    enum CodingKeys: String, CodingKey { case id, name, magnet, dir, status, totalBytes, error, addedAt }
+    enum CodingKeys: String, CodingKey { case id, name, magnet, dir, status, totalBytes, error, addedAt, selectedFiles }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -25,6 +27,7 @@ public struct QueueFileItem: Decodable, Sendable, Equatable {
         totalBytes = c.int64(.totalBytes)
         error = c.string(.error)
         addedAt = c.number(.addedAt)
+        selectedFiles = c.indices(.selectedFiles)
     }
 }
 
@@ -37,12 +40,16 @@ public struct HistoryFileItem: Decodable, Sendable, Equatable {
     public var dir: String?
     /// Milliseconds since 1970.
     public var completedAt: Double?
+    /// The files that were downloaded when not all of them.
+    public var selectedFiles: [Int]?
 
-    public init(id: String, name: String? = nil, sizeBytes: Int64? = nil, magnet: String? = nil, dir: String? = nil, completedAt: Double? = nil) {
+    public init(id: String, name: String? = nil, sizeBytes: Int64? = nil, magnet: String? = nil, dir: String? = nil,
+                completedAt: Double? = nil, selectedFiles: [Int]? = nil) {
         (self.id, self.name, self.sizeBytes, self.magnet, self.dir, self.completedAt) = (id, name, sizeBytes, magnet, dir, completedAt)
+        self.selectedFiles = selectedFiles
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, sizeBytes, magnet, dir, completedAt }
+    enum CodingKeys: String, CodingKey { case id, name, sizeBytes, magnet, dir, completedAt, selectedFiles }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,6 +59,7 @@ public struct HistoryFileItem: Decodable, Sendable, Equatable {
         magnet = c.string(.magnet)
         dir = c.string(.dir)
         completedAt = c.number(.completedAt)
+        selectedFiles = c.indices(.selectedFiles)
     }
 }
 

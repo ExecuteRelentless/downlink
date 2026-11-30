@@ -63,8 +63,9 @@ import DownlinkKit
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: node.path)
     }
 
-    func installer(selfTest: @escaping UpdateInstaller.SelfTest = { _, _, _ in nil }) -> UpdateInstaller {
-        UpdateInstaller(node: node, npm: npm, store: store, cache: cache, home: dir.url, base: Self.base, selfTest: selfTest)
+    func installer(base: EngineManifest = Self.base,
+                   selfTest: @escaping UpdateInstaller.SelfTest = { _, _, _ in .passed(features: []) }) -> UpdateInstaller {
+        UpdateInstaller(node: node, npm: npm, store: store, cache: cache, home: dir.url, base: base, selfTest: selfTest)
     }
 
     var leftovers: [String] {
@@ -101,7 +102,7 @@ import DownlinkKit
             #expect(version == SemVer(1, 12, 0))
             #expect(FileManager.default.fileExists(atPath: EngineLayout.cli(in: engine).path))
             seen.value = engine
-            return nil
+            return .passed(features: [])
         }.install(SemVer(1, 12, 0), nodeRange: nil)
         #expect(seen.value?.lastPathComponent.hasPrefix(".staging-") == true)
     }
@@ -123,7 +124,7 @@ import DownlinkKit
     }
 
     @Test func aFailedSelfTestRejectsTheVersion() async throws {
-        let outcome = await installer { _, _, _ in "serve did not become healthy" }.install(SemVer(1, 13, 0), nodeRange: nil)
+        let outcome = await installer { _, _, _ in .failed("serve did not become healthy") }.install(SemVer(1, 13, 0), nodeRange: nil)
         #expect(outcome == .rejected(reason: "serve did not become healthy"))
         #expect(store.rejected() == [SemVer(1, 13, 0): "serve did not become healthy"])
         #expect(store.installed().isEmpty && leftovers.isEmpty)
@@ -133,7 +134,7 @@ import DownlinkKit
     @Test func cancellingDuringTheSelfTestRejectsNothing() async throws {
         let installer = installer { _, _, _ in
             try? await Task.sleep(for: .seconds(30))
-            return "--version did not answer"
+            return .failed("--version did not answer")
         }
         let task = Task { await installer.install(SemVer(1, 12, 0), nodeRange: nil) }
         #expect(await waitUntil(timeout: .seconds(10)) { !self.leftovers.isEmpty && FileManager.default.fileExists(atPath: self.log.path) })
@@ -142,6 +143,27 @@ import DownlinkKit
         #expect(await task.value == .failed(tail: "The update was cancelled."))
         #expect(store.rejected().isEmpty)
         #expect(store.installed().isEmpty && leftovers.isEmpty)
+    }
+
+    /// F8: until upstream has file picking, an npm release without it is held back for good.
+    @Test func aReleaseWithoutABundledFeatureIsRejectedWithAPlainReason() async throws {
+        var picking = Self.base
+        picking.features = ["file-selection"]
+        let outcome = await installer(base: picking).install(SemVer(1, 12, 0), nodeRange: nil)
+        let reason = "torlink 1.12.0 doesn't include file picking yet, so Downlink kept 1.11.1. A Downlink update will bring it."
+        #expect(outcome == .rejected(reason: reason))
+        #expect(store.rejected() == [SemVer(1, 12, 0): reason])
+        #expect(store.installed().isEmpty && leftovers.isEmpty)
+    }
+
+    @Test func aReleaseWithTheFeaturesIsInstalledWithThemInItsManifest() async throws {
+        var picking = Self.base
+        picking.features = ["file-selection"]
+        let outcome = await installer(base: picking) { _, _, _ in .passed(features: ["file-selection", "more"]) }
+            .install(SemVer(1, 12, 0), nodeRange: nil)
+        guard case .installed(let candidate) = outcome else { Issue.record("expected an install, got \(outcome)"); return }
+        #expect(candidate.features == ["file-selection", "more"])
+        #expect(try EngineManifest.read(candidate.dir).features == ["file-selection", "more"])
     }
 
     @Test func aReleaseThatNeedsANewerNodeNeverRunsNpm() async throws {
