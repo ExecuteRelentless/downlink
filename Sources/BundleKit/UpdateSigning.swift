@@ -48,7 +48,7 @@ public enum UpdateSigning {
         guard dmg.lastPathComponent == expected else {
             throw UpdateSigningError.dmgName(expected: expected, found: dmg.lastPathComponent)
         }
-        let (size, sha256) = try digest(dmg)
+        let (size, sha256) = try DownloadVerifier.digest(dmg)
         let manifest = UpdateManifest(version: version, build: build, minOS: minOS,
                                       dmg: .init(name: expected, size: size, sha256: sha256), notes: notes)
         let encoder = JSONEncoder()
@@ -66,15 +66,4 @@ public enum UpdateSigning {
         return envelope
     }
 
-    static func digest(_ file: URL) throws -> (Int64, String) {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        var size: Int64 = 0
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-            size += Int64(chunk.count)
-        }
-        return (size, hasher.finalize().map { String(format: "%02x", $0) }.joined())
-    }
 }
