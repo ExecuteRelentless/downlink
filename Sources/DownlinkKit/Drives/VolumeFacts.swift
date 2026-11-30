@@ -73,6 +73,7 @@ public struct VolumeFacts: Equatable, Sendable {
 }
 
 extension VolumeFacts {
-    /// exFAT and FAT can't keep sparse files: out-of-order writes make the drive zero-fill.
-    public var cannotHoldHoles: Bool { ["exfat", "msdos"].contains(typeName?.lowercased() ?? "") }
+    /// exFAT, FAT and HFS+ can't keep sparse files: out-of-order writes make the drive
+    /// zero-fill, and a skipped file's stub can take its full size.
+    public var cannotHoldHoles: Bool { ["exfat", "msdos", "hfs"].contains(typeName?.lowercased() ?? "") }
 }

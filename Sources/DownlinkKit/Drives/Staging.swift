@@ -80,6 +80,28 @@ public enum Relocator {
         return candidate
     }
 
+    /// A partial item: only the chosen files (`paths` as the torrent lists them, under its
+    /// name) go to `destination`, which takes the item's place, keeping their subfolders and
+    /// the names they have on disk. The staging folder, with the skipped files' stubs, is
+    /// deleted afterwards. Every chosen file is found before anything moves, so a missing one
+    /// fails the move with the staging folder intact.
+    public static func moveChosen(_ item: URL, paths: [String], to destination: URL) throws {
+        let moves = try paths.map { path -> (URL, URL) in
+            let inside = path.split(separator: "/").dropFirst().map(String.init)
+            guard let name = inside.last else { throw CocoaError(.fileNoSuchFile) }
+            let folder = inside.dropLast().reduce(item) { $0.appendingPathComponent($1) }
+            // fs-chunk-store strips reserved characters from each file's own name.
+            let onDisk = [name, FinishedItemLocator.sanitised(name)].first {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+            }
+            guard let onDisk else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: folder.appendingPathComponent(name).path]) }
+            let target = inside.dropLast().reduce(destination) { $0.appendingPathComponent($1) }.appendingPathComponent(onDisk)
+            return (folder.appendingPathComponent(onDisk), target)
+        }
+        for (source, target) in moves { try move(source, to: target) }
+        try FileManager.default.removeItem(at: item)
+    }
+
     /// A rename on one volume; a copy then delete across volumes (FileManager's choice).
     public static func move(_ item: URL, to destination: URL) throws {
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)

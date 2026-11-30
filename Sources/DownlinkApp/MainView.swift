@@ -39,6 +39,7 @@ struct MainView: View {
         }
         .quickLookPreview($ui.quickLookURL)
         .sheet(item: $ui.addSheet) { AddMagnetSheet(prefill: $0.prefill) }
+        .sheet(item: Binding(get: { model.filePick }, set: { if $0 == nil { model.cancelFilePick() } })) { FilePickSheet(pick: $0) }
         .alert(
             ui.pendingRemoval?.prompt.title ?? "",
             isPresented: Binding(get: { ui.pendingRemoval != nil }, set: { if !$0 { ui.pendingRemoval = nil } }),

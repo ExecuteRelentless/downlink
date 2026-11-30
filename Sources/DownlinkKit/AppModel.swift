@@ -83,6 +83,9 @@ public final class AppModel {
     @ObservationIgnored private var torrentCopied: Set<String> = []
     /// Each item's files, read once from the .torrent torlink keeps for it.
     public private(set) var torrentFiles: [String: [TorrentFile]] = [:]
+    /// The file sheet: an opened .torrent, or an item added with Choose Files… whose file list
+    /// has arrived. Answer with `confirmFilePick` or `cancelFilePick`.
+    public var filePick: FilePick?
     @ObservationIgnored private var fileListsLoading: Set<String> = []
     public private(set) var totals = TransferTotals.zero
     /// Settings' "Show transfer speeds on the Dock icon". Observable, unlike `settings`.
@@ -416,7 +419,7 @@ public final class AppModel {
             // Links or files opened before the engine was up (a click that launched the app).
             let waiting = pendingOpens
             pendingOpens = []
-            waiting.forEach(handle)
+            handleOpens(waiting)
             let (resume, startSeeding) = afterStart
             afterStart = ([], [])
             if resume.isEmpty && startSeeding.isEmpty {
@@ -600,15 +603,18 @@ public final class AppModel {
 
     /// A magnet link or .torrent file opened from Finder or a browser; held until the engine runs.
     public func open(_ urls: [URL]) {
-        for item in urls.compactMap(ExternalOpen.classify) {
-            if enginePhase == .running { handle(item) } else { pendingOpens.append(item) }
-        }
+        let items = urls.compactMap(ExternalOpen.classify)
+        if enginePhase == .running { handleOpens(items) } else { pendingOpens += items }
     }
 
-    private func handle(_ item: ExternalOpen) {
-        switch item {
-        case .magnet(let link): addMagnet(link)
-        case .torrentFile(let url): addTorrentFile(url)
+    /// One .torrent opened on its own offers its files; several at once add everything.
+    private func handleOpens(_ items: [ExternalOpen]) {
+        let single = items.count == 1
+        for item in items {
+            switch item {
+            case .magnet(let link): addMagnet(link)
+            case .torrentFile(let url): addTorrentFile(url, offerChoice: single)
+            }
         }
     }
 
@@ -646,7 +652,9 @@ public final class AppModel {
     /// serve caps a request body at 1 MB and base64 adds a third, so 700 KB is the limit.
     public static let maxTorrentFileBytes = 700 * 1024
 
-    public func addTorrentFile(_ url: URL, to destination: URL? = nil) {
+    /// `offerChoice`: a torrent with more than one file opens the file sheet instead of adding
+    /// at once (on an engine that picks files).
+    public func addTorrentFile(_ url: URL, to destination: URL? = nil, offerChoice: Bool = false) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard size <= Self.maxTorrentFileBytes else {
             notice = "\(url.lastPathComponent) is too large to add (over 700 KB)."
@@ -656,7 +664,31 @@ public final class AppModel {
             notice = "Couldn't read \(url.lastPathComponent)."
             return
         }
+        if offerChoice, canPickFiles, let facts = TorrentMetaReader.read(data), facts.files.count > 1 {
+            filePick = FilePick(kind: .torrent(data), name: facts.name ?? url.deletingPathExtension().lastPathComponent,
+                                files: facts.files, destination: destination)
+            return
+        }
         add(.torrent(data), to: destination)
+    }
+
+    /// The file sheet's Add: the opened .torrent with these files (nil for all), or, for an
+    /// item added with Choose Files…, its first choice.
+    public func confirmFilePick(_ payload: [Int]?, to destination: URL?) {
+        guard let pick = filePick else { return }
+        filePick = nil
+        switch pick.kind {
+        case .torrent(let data): add(.torrent(data), to: destination, files: payload)
+        case .added(let id): Task { _ = await chooseFiles(id, payload) }
+        }
+    }
+
+    /// The file sheet's Cancel: nothing is added, and an item added with Choose Files… is
+    /// removed again.
+    public func cancelFilePick() {
+        guard let pick = filePick else { return }
+        filePick = nil
+        if case .added(let id) = pick.kind { apply(.delete, to: [id]) }
     }
 
     /// The seed limit every add carries, unless the user keeps sharing.
@@ -698,14 +730,16 @@ public final class AppModel {
     }
 
     /// Every add, Retry included, goes through here, one at a time.
-    public func add(_ source: AddSource, to destination: URL?) {
+    /// `files`: the file indices to download (nil for all, empty to choose once the file list
+    /// is in); only sent to an engine that picks files.
+    public func add(_ source: AddSource, to destination: URL?, files: [Int]? = nil) {
         guard api != nil else { notice = "The download engine isn't running."; return }
         if let id = source.id { pendingIds.insert(id) }
-        _ = enqueueAdd(source, to: destination)
+        _ = enqueueAdd(source, to: destination, files: canPickFiles ? files : nil)
     }
 
-    private func enqueueAdd(_ source: AddSource, to destination: URL?) -> Task<Void, Never> {
-        enqueue { [weak self] in await self?.runAdd(source, to: destination) }
+    private func enqueueAdd(_ source: AddSource, to destination: URL?, files: [Int]? = nil) -> Task<Void, Never> {
+        enqueue { [weak self] in await self?.runAdd(source, to: destination, files: files) }
     }
 
     /// Runs after everything already queued: adds, and resume re-checks, which may ask a
@@ -722,7 +756,7 @@ public final class AppModel {
     }
 
     /// Inspect, check, plan, probe, move the engine if needed, add, record.
-    private func runAdd(_ source: AddSource, to destination: URL?) async {
+    private func runAdd(_ source: AddSource, to destination: URL?, files: [Int]? = nil) async {
         defer { refreshSoon() }
         func drop() { if let id = source.id { pendingIds.remove(id) } }
         let explicit = destination != nil
@@ -745,7 +779,9 @@ public final class AppModel {
             return drop()
         }
 
-        let facts = source.facts
+        // Only the chosen files need room; with none chosen yet, the check waits for the choice.
+        var facts = source.facts.choosing(files)
+        if files?.isEmpty == true { facts.totalBytes = nil }
         let staging = info.isStaged ? await inspect(environment.stagingDir) : nil
         let findings = DestinationChecks.preAdd(
             info, facts: facts, reserved: reservedBytes(onVolumeOf: (staging ?? info).path, excluding: source.id), staging: staging)
@@ -780,8 +816,8 @@ public final class AppModel {
         let seedTime = plan.seedTime
         do {
             let result: AddResult = switch source {
-            case .magnet(let magnet, _, _): try await api.add(magnet: magnet, seedTime: seedTime)
-            case .torrent(let data): try await api.add(torrent: data, seedTime: seedTime)
+            case .magnet(let magnet, _, _): try await api.add(magnet: magnet, seedTime: seedTime, files: files)
+            case .torrent(let data): try await api.add(torrent: data, seedTime: seedTime, files: files)
             }
             if result.outcome == .duplicate {
                 notice = "Already in your list"
@@ -973,7 +1009,7 @@ public final class AppModel {
 
     private func postMetadataCheck(_ d: DownloadRow) async {
         guard ledger[d.id] != nil else { return }
-        let findings = await holdFindings(id: d.id, name: d.name, total: d.totalBytes, progress: 0)
+        let findings = await holdFindings(id: d.id, name: d.name, total: d.totalBytes, progress: 0, selected: d.selectedFiles)
         guard var entry = ledger[d.id] else { return }
         entry.checked = true
         if let hold = findings.first?.hold {
@@ -985,9 +1021,10 @@ public final class AppModel {
     }
 
     /// The space and file-size findings for an item in the list, from its cached .torrent.
-    private func holdFindings(id: String, name: String, total: Int64?, progress: Int) async -> [CheckResult] {
+    private func holdFindings(id: String, name: String, total: Int64?, progress: Int, selected: [Int]?) async -> [CheckResult] {
         guard let entry = ledger[id] else { return [] }
-        var facts = await cachedFacts(id) ?? TorrentFacts(name: name, totalBytes: total)
+        // Only the chosen files, and the largest of them, need room.
+        var facts = (await cachedFacts(id))?.choosing(selected) ?? TorrentFacts(name: name, totalBytes: total)
         // Only what is still to come needs room.
         facts.totalBytes = facts.totalBytes.map { $0 * Int64(100 - progress) / 100 }
         let info = await inspect(URL(fileURLWithPath: entry.requestedDir, isDirectory: true))
@@ -999,7 +1036,8 @@ public final class AppModel {
     /// Resume on an item held for space or file size checks again first; if it still fails,
     /// the user picks Resume Anyway (space only), Download Somewhere Else… or Cancel.
     private func recheckAndResume(_ row: TransferRow) async {
-        let findings = await holdFindings(id: row.id, name: row.name, total: row.totalBytes, progress: row.progress)
+        let findings = await holdFindings(id: row.id, name: row.name, total: row.totalBytes, progress: row.progress,
+                                          selected: row.selectedFiles)
         guard let finding = findings.first else { return resumeClearingHold(row.id) }
         var alert = finding.alert
         let canMove = row.magnet != nil
@@ -1172,8 +1210,9 @@ public final class AppModel {
 
     /// Where a transfer's data is so far, or `.missing`.
     public func locate(_ row: TransferRow) -> FinishedItem {
-        if let final = row.placement?.finalPath { return FinishedItemLocator.resolve(url: URL(fileURLWithPath: final)) }
-        return FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name)
+        let chosen = torrentFiles[row.id].flatMap { FinishedItemLocator.chosenPaths($0, selected: row.selectedFiles) }
+        if let final = row.placement?.finalPath { return FinishedItemLocator.resolve(url: URL(fileURLWithPath: final), chosen: chosen) }
+        return FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name, chosen: chosen)
     }
 
     /// The inspector's Where: "Elements ▸ Movies", "Google Drive ▸ Movies (kept on this Mac
@@ -1209,7 +1248,14 @@ public final class AppModel {
                     self?.refreshSoon()
                 }
             case .move:
-                if let source { relocate(row.id, from: source, into: URL(fileURLWithPath: entry.requestedDir, isDirectory: true)) }
+                guard let source else { continue }
+                // A partial item moves only its chosen files; it waits for its file list.
+                var chosen: [TorrentFile]?
+                if let selected = row.selectedFiles {
+                    guard let files = torrentFiles[row.id] else { continue }
+                    chosen = selected.filter(files.indices.contains).map { files[$0] }
+                }
+                relocate(row.id, from: source, into: URL(fileURLWithPath: entry.requestedDir, isDirectory: true), chosen: chosen)
             case .markMoved(let path):
                 ledger[row.id]?.relocation = .moved(path: path)
                 saveLedger()
@@ -1220,7 +1266,7 @@ public final class AppModel {
     }
 
     /// Off the main actor; the ledger records the target first so a quit mid-move resumes.
-    private func relocate(_ id: String, from source: URL, into dir: URL) {
+    private func relocate(_ id: String, from source: URL, into dir: URL, chosen: [TorrentFile]? = nil) {
         relocating.insert(id)
         Task { [weak self] in
             // After a quit mid-move, the name already chosen, if it is still free.
@@ -1235,7 +1281,8 @@ public final class AppModel {
             // Measure the copy as it lands, alongside the move, every 2 s (a slow USB drive or
             // share shouldn't spend its time answering us).
             let measure = Task { [weak self] in
-                let total = await Task.detached { MoveProgress.bytes(at: source) }.value
+                let chosenBytes = chosen?.reduce(0) { $0 + $1.length }
+                let total = await Task.detached { chosenBytes ?? MoveProgress.bytes(at: source) }.value
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
                     guard total > 0, !Task.isCancelled else { continue }
@@ -1246,7 +1293,10 @@ public final class AppModel {
             }
             let outcome: Relocation
             do {
-                try await Task.detached { try Relocator.move(source, to: target) }.value
+                try await Task.detached {
+                    if let chosen { try Relocator.moveChosen(source, paths: chosen.map(\.path), to: target) }
+                    else { try Relocator.move(source, to: target) }
+                }.value
                 outcome = .moved(path: target.path)
             } catch {
                 outcome = .failed(message: (error as NSError).localizedFailureReason ?? error.localizedDescription)
@@ -1545,4 +1595,24 @@ extension AppModel {
 @MainActor final class Box<T> {
     var value: T
     init(_ value: T) { self.value = value }
+}
+
+/// What the file sheet asks about.
+public struct FilePick: Identifiable, Sendable {
+    public enum Kind: Sendable {
+        /// An opened .torrent, not added yet.
+        case torrent(Data)
+        /// An item already added with Choose Files… (`files: []`), waiting for its choice.
+        case added(id: String)
+    }
+
+    public let id = UUID()
+    public var kind: Kind
+    public var name: String
+    public var files: [TorrentFile]
+    public var destination: URL?
+
+    public init(kind: Kind, name: String, files: [TorrentFile], destination: URL?) {
+        (self.kind, self.name, self.files, self.destination) = (kind, name, files, destination)
+    }
 }

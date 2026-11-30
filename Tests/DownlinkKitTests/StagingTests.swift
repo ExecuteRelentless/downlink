@@ -39,6 +39,9 @@ import DownlinkKit
         #expect(StagingPlanner.plan(drive("exfat"), staging: staging, keepSharing: true).staged)
         #expect(StagingPlanner.plan(drive("msdos"), staging: staging, keepSharing: true).engineDir == staging)
         #expect(!StagingPlanner.plan(drive("apfs"), staging: staging, keepSharing: true).staged)
+        // Owner 2026-11-30: HFS+ has no sparse files either, so a skipped file's stub could
+        // take its full size there.
+        #expect(StagingPlanner.plan(drive("hfs"), staging: staging, keepSharing: true).staged)
 
         let vol = VolumeIdentity(uuid: "SP", remountURL: nil, name: "Spare", mountPath: "/Volumes/Spare")
         let staged = LedgerEntry(requestedDir: "/Volumes/Spare", engineDir: "/state/Staging", kind: .external, driveName: "Spare", volume: vol)
@@ -109,6 +112,30 @@ import DownlinkKit
         try dir.file("s/Show/y", "new")
         #expect(try Relocator.move(dir.path("s/Show"), into: dir.path("cloud")).path == dir.path("cloud/Show 2").path)
         #expect(try Relocator.move(try dir.file("s2/Film.mkv", "newer"), into: dir.path("cloud")) == dir.path("cloud/Film 4.mkv"))
+    }
+
+    /// A partial item: only the chosen files reach the drive, in their subfolders and with the
+    /// names fs-chunk-store gave them on disk; the stubs of skipped files go with the staging folder.
+    @Test func onlyTheChosenFilesOfAPartialItemMove() throws {
+        let dir = try TempDir()
+        try dir.file("Staging/Show/S1/e1.mkv", "one")
+        try dir.file("Staging/Show/S1/e2.mkv", "stub")
+        try dir.file("Staging/Show/Notes Part 2.txt", "notes")
+        let target = dir.path("cloud/Show")
+        try Relocator.moveChosen(dir.path("Staging/Show"), paths: ["Show/S1/e1.mkv", "Show/Notes: Part 2.txt"], to: target)
+        #expect(try String(contentsOf: target.appendingPathComponent("S1/e1.mkv"), encoding: .utf8) == "one")
+        #expect(try String(contentsOf: target.appendingPathComponent("Notes Part 2.txt"), encoding: .utf8) == "notes")
+        #expect(!FileManager.default.fileExists(atPath: target.appendingPathComponent("S1/e2.mkv").path))
+        #expect(!FileManager.default.fileExists(atPath: dir.path("Staging/Show").path))
+    }
+
+    @Test func aMissingChosenFileFailsTheMoveAndKeepsTheStagingFolder() throws {
+        let dir = try TempDir()
+        try dir.file("Staging/Show/e1.mkv", "one")
+        #expect(throws: (any Error).self) {
+            try Relocator.moveChosen(dir.path("Staging/Show"), paths: ["Show/e1.mkv", "Show/gone.mkv"], to: dir.path("cloud/Show"))
+        }
+        #expect(FileManager.default.fileExists(atPath: dir.path("Staging/Show").path))
     }
 
     @Test func aMissingSourceThrows() throws {

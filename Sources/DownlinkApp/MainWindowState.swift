@@ -87,7 +87,8 @@ final class MainWindowState {
         panel.accessoryView = NSHostingView(rootView: DestinationAccessory(choice: choice))
         panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls { model.addTorrentFile(url, to: choice.destination) }
+        let single = panel.urls.count == 1
+        for url in panel.urls { model.addTorrentFile(url, to: choice.destination, offerChoice: single) }
     }
 
     // MARK: Removing

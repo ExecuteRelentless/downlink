@@ -18,17 +18,34 @@ public enum FinishedItemLocator {
         "mp3", "m4a", "m4b", "flac", "wav", "aac", "ogg", "opus",
     ]
 
-    public static func resolve(dir: String, name: String) -> FinishedItem {
+    /// `chosen`: for an item that downloaded only some files, their paths inside the item's
+    /// folder; the media file opened is then one of those, never a skipped file's stub.
+    public static func resolve(dir: String, name: String, chosen: Set<String>? = nil) -> FinishedItem {
         guard let url = path(dir: dir, name: name) else { return .missing }
-        return resolve(url: url)
+        return resolve(url: url, chosen: chosen)
     }
 
     /// An item at a known path, such as one the app moved into an online drive. A plain
     /// existence check, so a file the provider evicted (dataless) still counts.
-    public static func resolve(url: URL) -> FinishedItem {
+    public static func resolve(url: URL, chosen: Set<String>? = nil) -> FinishedItem {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return .missing }
-        return isDirectory.boolValue ? .folder(url, primaryMedia: largestMedia(in: url)) : .file(url)
+        return isDirectory.boolValue ? .folder(url, primaryMedia: largestMedia(in: url, chosen: chosen)) : .file(url)
+    }
+
+    /// The chosen files' paths inside the item's folder, as `resolve` takes them: each torrent
+    /// path without the torrent's name, also with the file name as fs-chunk-store writes it.
+    public static func chosenPaths(_ files: [TorrentFile], selected: [Int]?) -> Set<String>? {
+        guard let selected else { return nil }
+        var paths = Set<String>()
+        for index in selected where files.indices.contains(index) {
+            let inside = files[index].path.split(separator: "/").dropFirst().map(String.init)
+            guard let name = inside.last else { continue }
+            let folder = inside.dropLast()
+            paths.insert((folder + [name]).joined(separator: "/"))
+            paths.insert((folder + [sanitised(name)]).joined(separator: "/"))
+        }
+        return paths
     }
 
     /// The item's location when it exists inside `dir`; a cheap check for list rows.
@@ -59,12 +76,13 @@ public enum FinishedItemLocator {
         String(name.unicodeScalars.filter { !"<>:\"/\\|?*".unicodeScalars.contains($0) && $0.value > 0x1F }.map(Character.init))
     }
 
-    static func largestMedia(in folder: URL) -> URL? {
+    static func largestMedia(in folder: URL, chosen: Set<String>? = nil) -> URL? {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
         // Relative paths keep the folder's own spelling (no /private prefix from symlinks).
         guard let paths = FileManager.default.enumerator(atPath: folder.path) else { return nil }
         var best: (url: URL, size: Int)?
-        for case let path as String in paths where mediaExtensions.contains((path as NSString).pathExtension.lowercased()) {
+        for case let path as String in paths where mediaExtensions.contains((path as NSString).pathExtension.lowercased())
+            && chosen?.contains(path) != false {
             let file = folder.appendingPathComponent(path)
             let values = try? file.resourceValues(forKeys: keys)
             guard values?.isRegularFile == true, let size = values?.fileSize else { continue }
