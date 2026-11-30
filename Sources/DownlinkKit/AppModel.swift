@@ -86,6 +86,8 @@ public final class AppModel {
     /// The file sheet: an opened .torrent, or an item added with Choose Files… whose file list
     /// has arrived. Answer with `confirmFilePick` or `cancelFilePick`.
     public var filePick: FilePick?
+    /// Items added with Choose Files…, until their file list arrives and the sheet opens.
+    @ObservationIgnored private var awaitingPick: Set<String> = []
     @ObservationIgnored private var fileListsLoading: Set<String> = []
     public private(set) var totals = TransferTotals.zero
     /// Settings' "Show transfer speeds on the Dock icon". Observable, unlike `settings`.
@@ -587,6 +589,7 @@ public final class AppModel {
         let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
         if totals != newTotals { totals = newTotals }
         pendingIds.subtract(result.downloads.map(\.id) + result.finished.map(\.id))
+        offerPendingPicks(rows)
         runPostMetadataChecks()
         return snapshot
     }
@@ -640,13 +643,32 @@ public final class AppModel {
     }
 
     /// A magnet link or info hash typed, pasted or dropped. `destination` nil is the default.
-    public func addMagnet(_ text: String, to destination: URL? = nil) {
+    /// `chooseFiles`: fetch the file list first and open the file sheet when it arrives.
+    public func addMagnet(_ text: String, to destination: URL? = nil, chooseFiles: Bool = false) {
         let magnet = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let id = MagnetInput.infoHash(from: magnet) else {
             notice = "That isn't a magnet link or info hash."
             return
         }
-        add(.magnet(magnet, id: id, facts: nil), to: destination)
+        if chooseFiles && canPickFiles { awaitingPick.insert(id.lowercased()) }
+        add(.magnet(magnet, id: id, facts: nil), to: destination, files: chooseFiles ? [] : nil)
+    }
+
+    /// Opens the file sheet for an item added with Choose Files… once its file list is in. A
+    /// torrent of one file just starts. Forgets items that left the list.
+    private func offerPendingPicks(_ rows: [TransferRow]) {
+        guard !awaitingPick.isEmpty else { return }
+        let listed = Set(rows.map(\.id))
+        for id in awaitingPick where !listed.contains(id) && !pendingIds.contains(id) { awaitingPick.remove(id) }
+        guard filePick == nil, let row = rows.first(where: { awaitingPick.contains($0.id) && torrentFiles[$0.id] != nil }),
+              let files = torrentFiles[row.id] else { return }
+        awaitingPick.remove(row.id)
+        guard row.awaitingChoice else { return }
+        if files.count < 2 {
+            Task { _ = await chooseFiles(row.id, nil) }
+        } else {
+            filePick = FilePick(kind: .added(id: row.id), name: row.name, files: files, destination: nil)
+        }
     }
 
     /// serve caps a request body at 1 MB and base64 adds a third, so 700 KB is the limit.
@@ -703,10 +725,13 @@ public final class AppModel {
         }
     }
 
-    public func download(_ result: SearchResult, to destination: URL? = nil) {
+    /// `chooseFiles`: as for `addMagnet`.
+    public func download(_ result: SearchResult, to destination: URL? = nil, chooseFiles: Bool = false) {
         if result.sizeBytes > 0 { knownSizes[result.id.lowercased()] = result.sizeBytes }
+        if chooseFiles && canPickFiles { awaitingPick.insert(result.id.lowercased()) }
         add(.magnet(result.magnet, id: result.id, facts: TorrentFacts(
-            name: result.name, totalBytes: result.sizeBytes > 0 ? result.sizeBytes : nil)), to: destination)
+            name: result.name, totalBytes: result.sizeBytes > 0 ? result.sizeBytes : nil)), to: destination,
+            files: chooseFiles ? [] : nil)
     }
 
     // MARK: The add funnel

@@ -47,7 +47,7 @@ struct FilePickSheet: View {
             }
             HStack {
                 Spacer()
-                Button(opened ? "Cancel" : "Remove Download", role: .cancel) { model.cancelFilePick() }
+                Button("Cancel", role: .cancel) { model.cancelFilePick() }
                     .keyboardShortcut(.cancelAction)
                 Button(opened ? "Add" : "Start") { model.confirmFilePick(selection.payload, to: destination) }
                     .keyboardShortcut(.defaultAction)

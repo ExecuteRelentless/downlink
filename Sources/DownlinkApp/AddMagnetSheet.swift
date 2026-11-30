@@ -33,6 +33,14 @@ struct AddMagnetSheet: View {
                 DestinationPicker(destination: $destination)
             }
             HStack {
+                if model.canPickFiles {
+                    Button("Choose Files…") {
+                        model.addMagnet(text, to: destination, chooseFiles: true)
+                        dismiss()
+                    }
+                    .disabled(!valid)
+                    .help("Get the file list first, then pick what to download")
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)

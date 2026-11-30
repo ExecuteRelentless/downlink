@@ -227,6 +227,10 @@ private struct DownloadButton: View {
             // A click downloads to the default folder; the arrow offers the other places.
             Menu("Download") {
                 DestinationMenuItems { model.download(result, to: $0) }
+                if model.canPickFiles {
+                    Divider()
+                    Button("Choose Files…") { model.download(result, chooseFiles: true) }
+                }
             } primaryAction: {
                 model.download(result)
             }
