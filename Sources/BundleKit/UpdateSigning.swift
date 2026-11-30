@@ -65,5 +65,4 @@ public enum UpdateSigning {
         }
         return envelope
     }
-
 }

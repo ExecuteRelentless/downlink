@@ -1,0 +1,32 @@
+import Foundation
+
+/// Every app-update sentence the person reads. App-update copy says "Downlink"; the engine
+/// keeps "torlink".
+public enum AppUpdateText {
+    public static let noBundle = "Updates work only in the Downlink app itself, not in a development build."
+    public static let wrongBundleID = "Updates are off in this build of Downlink."
+    public static let noKeys = "Updates are off because this build has no update signing key."
+    public static let incomplete = "The download was incomplete or changed, so nothing was installed. Try again."
+    public static let unverified = "This update couldn't be verified, so Downlink didn't install it."
+    public static let couldNotCheck = "Check your internet connection and try again."
+    public static let privacyNote = "After updating, macOS may ask again for access to your Downloads folder and local network."
+    public static let appManagement = "macOS stopped Downlink from replacing itself. Turn on Downlink in System Settings > Privacy & Security > App Management, then try again, or open the disk image and drag Downlink to Applications."
+
+    public static func needsMacOS(_ manifest: UpdateManifest) -> String {
+        "Downlink \(manifest.version) needs macOS \(manifest.minOS.hasSuffix(".0") ? String(manifest.minOS.dropLast(2)) : manifest.minOS) or later."
+    }
+
+    public static func refusal(_ refusal: InstallPlan.Refusal) -> String {
+        switch refusal {
+        case .developmentBuild(let reason): reason
+        case .translocated:
+            "macOS is running a temporary copy of Downlink, so it can't update itself. Quit, drag Downlink into your Applications folder in Finder, open it from there, then update."
+        case .diskImage:
+            "Downlink is running from its disk image, so it can't update itself. Drag Downlink to your Applications folder, open it from there, then update."
+        case .notWritable:
+            "Downlink can't replace itself in the folder it's in. Download the newest Downlink and drag it to Applications, or ask an administrator to update it."
+        case .lowSpace:
+            "There isn't enough free space to update Downlink (it needs about 700 MB)."
+        }
+    }
+}
