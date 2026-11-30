@@ -3,6 +3,7 @@ import Foundation
 
 /// The signed payload of `update.json`: what the release is, before anything is downloaded.
 public struct UpdateManifest: Codable, Equatable, Sendable {
+    /// The release's disk image: its file name, exact size and lowercase hex SHA-256.
     public struct DMG: Codable, Equatable, Sendable {
         public var name: String
         public var size: Int64

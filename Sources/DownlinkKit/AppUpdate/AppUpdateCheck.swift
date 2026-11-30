@@ -13,13 +13,14 @@ public enum AppUpdateCheck {
     public static let minimumSize: Int64 = 1_000_000
     public static let maximumSize: Int64 = 1_000_000_000
 
-    /// Equal is up to date; lower is ignored, so a replayed old manifest never downgrades.
+    /// The plan's checks 3 to 5 in order. Equal is up to date; lower is ignored, so a replayed
+    /// old manifest never downgrades.
     public static func evaluate(_ manifest: UpdateManifest, running: SemVer, macOS: SemVer) -> Outcome {
-        guard let version = strictVersion(manifest.version),
-              manifest.dmg.name == "Downlink-\(manifest.version).dmg",
+        guard let version = strictVersion(manifest.version) else { return .invalid }
+        guard version > running else { return .upToDate }
+        guard manifest.dmg.name == "Downlink-\(manifest.version).dmg",
               (minimumSize...maximumSize).contains(manifest.dmg.size),
               let minOS = osVersion(manifest.minOS) else { return .invalid }
-        guard version > running else { return .upToDate }
         guard minOS <= macOS else { return .needsNewerMacOS(manifest) }
         return .offer(manifest)
     }

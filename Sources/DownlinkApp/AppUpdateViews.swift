@@ -11,7 +11,7 @@ enum AppUpdateActions {
     static func checkNow(_ model: AppModel, _ ui: MainWindowState, showMain: @escaping () -> Void) {
         Task {
             let updater = model.appUpdater
-            switch await updater.check(manual: true) {
+            switch await updater.check() {
             case .offer:
                 showWhatsNew(ui, showMain: showMain)
             case .upToDate:

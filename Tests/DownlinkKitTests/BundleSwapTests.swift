@@ -119,6 +119,22 @@ import DownlinkKit
         #expect(openedLines.isEmpty, "the app is still open; nothing to reopen")
     }
 
+    @Test func anEngineStillRunningAfterItsWaitLeavesEverythingAlone() async throws {
+        let p = try prepare()
+        let engine = Process()
+        engine.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        engine.arguments = ["30"]
+        try engine.run()
+        defer { engine.terminate(); engine.waitUntilExit() }
+        let pidFile = try dir.file("engine.pid", "\(engine.processIdentifier)\n")
+        let run = try await swap(p, enginePidFile: pidFile)
+        #expect(run.exitCode != 0)
+        #expect(engine.isRunning)
+        #expect(marker(p.target) == "old")
+        #expect(resultText == "failed step=wait\n")
+        #expect(openedLines.isEmpty)
+    }
+
     @Test func aStaleEnginePidFileDoesntBlockTheSwap() async throws {
         let p = try prepare()
         let pidFile = try dir.file("engine.pid", "\(Self.gonePid)\n")

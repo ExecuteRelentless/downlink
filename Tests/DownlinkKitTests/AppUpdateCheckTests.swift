@@ -22,6 +22,12 @@ import DownlinkKit
         #expect(AppUpdateCheck.evaluate(manifest("1.1.9"), running: running, macOS: macOS) == .upToDate, "a replayed old manifest never downgrades")
     }
 
+    @Test func theVersionIsComparedBeforeTheOtherFields() {
+        // Spec check 3 before check 4: an equal or older release is up to date whatever else it says.
+        #expect(AppUpdateCheck.evaluate(manifest("1.2.0", name: "odd.dmg", size: 5), running: running, macOS: macOS) == .upToDate)
+        #expect(AppUpdateCheck.evaluate(manifest("1.1.0", minOS: "soon"), running: running, macOS: macOS) == .upToDate)
+    }
+
     @Test func aVersionThatIsNotPlainMajorMinorPatchIsInvalid() {
         for bad in ["v1.2.1", "1.2", "1.2.1-beta", "Downlink 1.2.1", ""] {
             #expect(AppUpdateCheck.evaluate(manifest(bad, name: "Downlink-1.2.1.dmg"), running: running, macOS: macOS) == .invalid, "\(bad)")

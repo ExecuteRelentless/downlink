@@ -12,6 +12,7 @@ final class UpdaterFakes: @unchecked Sendable {
     private var _launches: [(URL, [String], URL)] = []
     private var _detaches: [URL] = []
     var envelope: Result<Data, Error> = .failure(URLError(.notConnectedToInternet))
+    var fetchGate: AsyncStream<Void>?
     var downloadResult: (@Sendable (URL) throws -> Data)?
     var downloadGate: AsyncStream<Void>?
     var stageError: AppUpdateStager.Failure?
@@ -27,13 +28,14 @@ final class UpdaterFakes: @unchecked Sendable {
         AppUpdater.Effects(
             fetch: { url in
                 self.lock.withLock { self._fetches.append(url) }
+                if let gate = self.fetchGate { for await _ in gate { break } }
                 return try self.envelope.get()
             },
             download: { url, dmg, dir, progress in
                 self.lock.withLock { self._downloads.append(url) }
                 if let gate = self.downloadGate { for await _ in gate { break } }
-                try Task.checkCancellation()
-                let body = try self.downloadResult?(url) ?? Data()
+                // Like AppUpdateFetch.chunks: a cancelled stream just ends, short.
+                let body = Task.isCancelled ? Data() : try self.downloadResult?(url) ?? Data()
                 return try await DownloadVerifier.download(AsyncStream { $0.yield(body); $0.finish() }, dmg, into: dir, progress: progress)
             },
             stage: { _, _, _, plan in
@@ -104,7 +106,7 @@ final class UpdaterFakes: @unchecked Sendable {
         for (env, keys) in cases {
             let updater = updater(env, keys: keys)
             #expect(updater.disabledReason != nil)
-            #expect(await updater.check(manual: true) == .disabled)
+            #expect(await updater.check() == .disabled)
         }
         #expect(fakes.fetches.isEmpty)
         #expect(updater().disabledReason == nil)
@@ -115,7 +117,7 @@ final class UpdaterFakes: @unchecked Sendable {
     @Test func aNewerReleaseIsOfferedCachedAndTimed() async throws {
         try offering()
         let updater = updater()
-        #expect(await updater.check(manual: true) == .offer)
+        #expect(await updater.check() == .offer)
         #expect(fakes.fetches == [URL(string: "https://github.com/ExecuteRelentless/downlink/releases/latest/download/update.json")!])
         guard case .offer(let manifest) = updater.phase else { Issue.record("no offer"); return }
         #expect(manifest.version == "1.2.1")
@@ -126,14 +128,14 @@ final class UpdaterFakes: @unchecked Sendable {
     @Test func upToDateCouldNotCheckAndNewerMacOS() async throws {
         let updater = updater()
         fakes.envelope = .success(try signed("1.2.0"))
-        #expect(await updater.check(manual: true) == .upToDate)
+        #expect(await updater.check() == .upToDate)
         #expect(updater.phase == .idle)
         fakes.envelope = .failure(URLError(.timedOut))
-        #expect(await updater.check(manual: true) == .couldNotCheck)
+        #expect(await updater.check() == .couldNotCheck)
         fakes.envelope = .success(try TestSigner().envelope(TestSigner.manifest()))
-        #expect(await updater.check(manual: true) == .couldNotCheck, "an unverifiable envelope is not an answer")
+        #expect(await updater.check() == .couldNotCheck, "an unverifiable envelope is not an answer")
         fakes.envelope = .success(try signed(minOS: "16.0"))
-        #expect(await updater.check(manual: true) == .needsNewerMacOS)
+        #expect(await updater.check() == .needsNewerMacOS)
         guard case .needsNewerMacOS(let manifest) = updater.phase else { Issue.record("no macOS phase"); return }
         #expect(AppUpdateText.needsMacOS(manifest) == "Downlink 1.2.1 needs macOS 16 or later.")
     }
@@ -141,9 +143,9 @@ final class UpdaterFakes: @unchecked Sendable {
     @Test func aFailedCheckKeepsTheOffer() async throws {
         try offering()
         let updater = updater()
-        _ = await updater.check(manual: false)
+        _ = await updater.check()
         fakes.envelope = .failure(URLError(.notConnectedToInternet))
-        #expect(await updater.check(manual: false) == .couldNotCheck)
+        #expect(await updater.check() == .couldNotCheck)
         guard case .offer = updater.phase else { Issue.record("offer lost"); return }
     }
 
@@ -163,13 +165,29 @@ final class UpdaterFakes: @unchecked Sendable {
         #expect(fakes.fetches.count == 2)
     }
 
+    @Test func aManualCheckDuringAnAutomaticOneSharesItsAnswer() async throws {
+        try offering()
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        fakes.fetchGate = gate
+        let updater = updater()
+        let automatic = Task { await updater.check() }
+        while fakes.fetches.isEmpty { await Task.yield() }
+        let manual = Task { await updater.check() }
+        await Task.yield()
+        open.yield()
+        open.finish()
+        #expect(await automatic.value == .offer)
+        #expect(await manual.value == .offer)
+        #expect(fakes.fetches.count == 1)
+    }
+
     @Test func laterHidesTheOfferUntilTheNextCheckFindsIt() async throws {
         try offering()
         let updater = updater()
-        _ = await updater.check(manual: false)
+        _ = await updater.check()
         updater.later()
         #expect(updater.hidden)
-        _ = await updater.check(manual: false)
+        _ = await updater.check()
         #expect(!updater.hidden)
     }
 
@@ -178,7 +196,7 @@ final class UpdaterFakes: @unchecked Sendable {
     @Test func installDownloadsVerifiesAndIsReady() async throws {
         try offering()
         let updater = updater()
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         await updater.install()
         #expect(fakes.downloads == [URL(string: "https://github.com/ExecuteRelentless/downlink/releases/download/v1.2.1/Downlink-1.2.1.dmg")!])
         guard case .ready(_, let dmg) = updater.phase else { Issue.record("not ready: \(updater.phase)"); return }
@@ -190,7 +208,7 @@ final class UpdaterFakes: @unchecked Sendable {
         try FileManager.default.createDirectory(at: updates, withIntermediateDirectories: true)
         try body.write(to: updates.appendingPathComponent("Downlink-1.2.1.dmg"))
         let updater = updater()
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         await updater.install()
         #expect(fakes.downloads.isEmpty)
         guard case .ready = updater.phase else { Issue.record("not ready"); return }
@@ -200,7 +218,7 @@ final class UpdaterFakes: @unchecked Sendable {
         try offering()
         fakes.downloadResult = { _ in Data(count: 1_000_000) }
         let updater = updater()
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         await updater.install()
         guard case .failed(let manifest, let failure) = updater.phase else { Issue.record("not failed"); return }
         #expect(manifest.version == "1.2.1")
@@ -213,7 +231,7 @@ final class UpdaterFakes: @unchecked Sendable {
         let (gate, open) = AsyncStream.makeStream(of: Void.self)
         fakes.downloadGate = gate
         let updater = updater()
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         let install = Task { await updater.install() }
         while fakes.downloads.isEmpty { await Task.yield() }
         guard case .downloading = updater.phase else { Issue.record("not downloading"); return }
@@ -227,7 +245,7 @@ final class UpdaterFakes: @unchecked Sendable {
         try offering()
         fakes.plan = .failure(.notWritable)
         let updater = updater()
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         await updater.install()
         guard case .failed(_, let failure) = updater.phase else { Issue.record("not refused"); return }
         #expect(failure == .init(message: AppUpdateText.refusal(.notWritable), canRetry: false))
@@ -241,7 +259,7 @@ final class UpdaterFakes: @unchecked Sendable {
         let updater = updater()
         var quits = 0
         updater.onRestart = { quits += 1 }
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         await updater.install()
         await updater.restartToUpdate()
         #expect(fakes.stages == 1)
@@ -268,7 +286,7 @@ final class UpdaterFakes: @unchecked Sendable {
         let updater = updater()
         var quits = 0
         updater.onRestart = { quits += 1 }
-        _ = await updater.check(manual: true)
+        _ = await updater.check()
         await updater.install()
         await updater.restartToUpdate()
         guard case .failed(_, let failure) = updater.phase else { Issue.record("not failed"); return }
@@ -282,7 +300,7 @@ final class UpdaterFakes: @unchecked Sendable {
 
     @Test func theCachedEnvelopeIsReverifiedAtLaunch() async throws {
         try offering()
-        _ = await updater().check(manual: true)
+        _ = await updater().check()
         defaults.set(now, forKey: "lastAppUpdateCheck")
         let relaunched = updater()
         await relaunched.start()
@@ -308,7 +326,7 @@ final class UpdaterFakes: @unchecked Sendable {
 
     @Test func aBlockedSwapBecomesTheAppManagementBannerWithTheDiskImage() async throws {
         try offering()
-        _ = await updater().check(manual: true)
+        _ = await updater().check()
         try body.write(to: updates.appendingPathComponent("Downlink-1.2.1.dmg"))
         try "failed step=aside\nmv: rename x to y: Operation not permitted\n"
             .write(to: updates.appendingPathComponent("install-result"), atomically: true, encoding: .utf8)
@@ -318,6 +336,19 @@ final class UpdaterFakes: @unchecked Sendable {
         #expect(updater.installFailure == .init(message: AppUpdateText.appManagement,
                                                 diskImage: updates.appendingPathComponent("Downlink-1.2.1.dmg")))
         guard case .offer = updater.phase else { Issue.record("Try Again needs the offer"); return }
+    }
+
+    @Test func aFailedRestoreKeepsTheRescueCopyAndSaysWhere() async throws {
+        let stage = dir.path("Apps/.Downlink-update-0000.noindex")
+        try FileManager.default.createDirectory(at: stage.appendingPathComponent("previous.app"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: updates, withIntermediateDirectories: true)
+        try "failed step=restore\nmv: busy\nThe previous copy is in \(stage.path)/previous.app\n"
+            .write(to: updates.appendingPathComponent("install-result"), atomically: true, encoding: .utf8)
+        defaults.set(false, forKey: "autoCheckAppUpdates")
+        let updater = updater()
+        await updater.start()
+        #expect(FileManager.default.fileExists(atPath: stage.appendingPathComponent("previous.app").path))
+        #expect(updater.installFailure == .init(message: AppUpdateText.restoreFailed(stage.appendingPathComponent("previous.app").path), diskImage: nil))
     }
 
     @Test func otherSwapFailuresSayNothingChanged() async throws {
@@ -331,7 +362,7 @@ final class UpdaterFakes: @unchecked Sendable {
 
     @Test func launchSweepsLeftoversButKeepsTheOfferedDiskImage() async throws {
         try offering()
-        _ = await updater().check(manual: true)
+        _ = await updater().check()
         let fm = FileManager.default
         let stale = dir.path("Apps/.Downlink-update-0000.noindex/Downlink.app")
         try fm.createDirectory(at: stale, withIntermediateDirectories: true)

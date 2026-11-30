@@ -40,7 +40,12 @@ public enum BundleSwap {
     fi
     engine=""
     [ -f "$engine_pidfile" ] && engine="$(tr -cd '0-9' < "$engine_pidfile")"
-    [ -n "$engine" ] && wait_gone "$engine" "$engine_wait"
+    # A copy of the engine left running would keep the old bundle in use and meet the new one's.
+    if [ -n "$engine" ] && ! wait_gone "$engine" "$engine_wait"; then
+      report "failed step=wait"
+      rm -rf "$stage"
+      exit 1
+    fi
 
     if ! out="$(mv "$target" "$previous" 2>&1)"; then
       report "failed step=aside" "$out"

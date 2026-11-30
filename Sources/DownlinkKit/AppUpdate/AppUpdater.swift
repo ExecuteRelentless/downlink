@@ -6,6 +6,7 @@ import Observation
 /// side effect is an injected closure, so the whole phase machine runs in tests.
 @MainActor @Observable
 public final class AppUpdater {
+    /// Where the offer stands; the banner, sheet and menus follow it.
     public enum Phase: Equatable, Sendable {
         case idle
         case offer(UpdateManifest)
@@ -40,10 +41,12 @@ public final class AppUpdater {
         }
     }
 
+    /// The answer to one check, for the manual check's alert.
     public enum CheckResult: Equatable, Sendable {
         case upToDate, offer, needsNewerMacOS, couldNotCheck, disabled
     }
 
+    /// Every side effect, swapped for fakes in tests; `.live` is the real one.
     public struct Effects: Sendable {
         public var fetch: @Sendable (URL) async throws -> Data
         /// (DMG URL, the signed entry, the `app-updates` folder, progress) -> the verified file.
@@ -119,6 +122,7 @@ public final class AppUpdater {
     @ObservationIgnored private let trustedKeys: [String]
     @ObservationIgnored private let effects: Effects
     @ObservationIgnored private var installTask: Task<Void, Never>?
+    @ObservationIgnored private var checkTask: Task<CheckResult, Never>?
 
     public init(environment: AppEnvironment, settings: Settings, trustedKeys: [String] = UpdateTrust.publicKeys,
                 effects: Effects = .live) {
@@ -166,30 +170,38 @@ public final class AppUpdater {
     /// cached offer, then the daily check if it is due.
     public func start() async {
         guard disabledReason == nil else { return }
-        readInstallResult()
-        await sweep()
+        let rescue = readInstallResult()
+        await sweep(keepingStages: rescue)
         loadCachedOffer()
         await checkIfDue()
     }
 
-    private func readInstallResult() {
+    /// True when the swap could not put the old copy back: its stage folder then holds the
+    /// only copy and the sweep must leave it.
+    private func readInstallResult() -> Bool {
         switch InstallResult.take(resultFile) {
         case .installed(let version) where version == runningVersion?.description:
             installNotice = "Downlink is now \(version)."
+        case .failed("restore", let message):
+            let path = message.firstMatch(of: /The previous copy is in (.+)/).map { String($0.1) } ?? message
+            installFailure = InstallFailure(message: AppUpdateText.restoreFailed(path), diskImage: nil)
+            return true
         case .failed(let step, let message):
+            // mv's message comes from strerror, which macOS doesn't translate.
             let blocked = step == "aside" && message.contains("Operation not permitted")
             installFailure = InstallFailure(message: blocked ? AppUpdateText.appManagement : AppUpdateText.swapFailed,
                                             diskImage: nil)
         default:
             break
         }
+        return false
     }
 
     /// Stale stage folders beside the bundle, mounts and `.part` files from a crash, and disk
     /// images of versions this copy already has.
-    private func sweep() async {
+    private func sweep(keepingStages: Bool) async {
         let fm = FileManager.default
-        if let parent = environment.appBundle?.deletingLastPathComponent() {
+        if !keepingStages, let parent = environment.appBundle?.deletingLastPathComponent() {
             for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? []
             where name.hasPrefix(InstallPlan.stagePrefix) && name.hasSuffix(".noindex") {
                 try? fm.removeItem(at: parent.appendingPathComponent(name))
@@ -233,16 +245,25 @@ public final class AppUpdater {
     public func checkIfDue() async {
         guard disabledReason == nil, !checking,
               AppUpdateCheck.isDue(lastCheck: settings.lastAppUpdateCheck, autoCheck: autoCheck, now: effects.now()) else { return }
-        _ = await check(manual: false)
+        _ = await check()
     }
 
-    /// One request for `update.json`. A failure never clears an offer already shown.
+    /// One request for `update.json`; a check already running is shared, not repeated. A failure
+    /// never clears an offer already shown.
     @discardableResult
-    public func check(manual: Bool) async -> CheckResult {
+    public func check() async -> CheckResult {
         guard disabledReason == nil, let running = runningVersion else { return .disabled }
-        guard !checking else { return .couldNotCheck }
+        if let checkTask { return await checkTask.value }
+        let task = Task { await self.fetchAndEvaluate(running: running) }
+        checkTask = task
         checking = true
-        defer { checking = false }
+        let result = await task.value
+        checkTask = nil
+        checking = false
+        return result
+    }
+
+    private func fetchAndEvaluate(running: SemVer) async -> CheckResult {
         let now = effects.now()
         settings.lastAppUpdateCheck = now
         lastChecked = now
@@ -313,10 +334,11 @@ public final class AppUpdater {
             self.installTask = nil
             switch result {
             case .success(let dmg): self.phase = .ready(manifest, dmg: dmg)
-            case .failure(let error as DownloadVerifier.Failure) where error == .mismatch:
-                self.phase = .failed(manifest, Failure(message: AppUpdateText.incomplete, canRetry: true))
+            // First: a cancelled download stream just ends, which reads as a short file.
             case .failure where Task.isCancelled:
                 self.phase = .offer(manifest)
+            case .failure(let error as DownloadVerifier.Failure) where error == .mismatch:
+                self.phase = .failed(manifest, Failure(message: AppUpdateText.incomplete, canRetry: true))
             case .failure:
                 self.phase = .failed(manifest, Failure(message: AppUpdateText.couldNotDownload, canRetry: true))
             }
@@ -383,31 +405,5 @@ private extension AppUpdateCheck.Outcome {
         case .needsNewerMacOS: .needsNewerMacOS
         case .invalid: .couldNotCheck
         }
-    }
-}
-
-/// The question before a quit or a restart, shared by the quit alert and Restart to Update.
-public struct QuitPrompt: Equatable, Sendable {
-    public var title: String
-    public var message: String
-    public var confirm: String
-
-    public init(title: String, message: String, confirm: String) {
-        self.title = title
-        self.message = message
-        self.confirm = confirm
-    }
-
-    /// nil when nothing is downloading: quit without asking.
-    public static func quit(activeDownloads: Int) -> QuitPrompt? {
-        activeDownloads > 0 ? QuitPrompt(title: "Quit Downlink?",
-                                         message: "Downloads pause and pick up next time. Sharing stops while Downlink is closed.",
-                                         confirm: "Quit") : nil
-    }
-
-    public static func restart(activeDownloads: Int) -> QuitPrompt? {
-        activeDownloads > 0 ? QuitPrompt(title: "Restart Downlink to update?",
-                                         message: "Downloads pause and pick up when Downlink reopens.",
-                                         confirm: "Restart") : nil
     }
 }

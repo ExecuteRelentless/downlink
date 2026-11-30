@@ -19,6 +19,7 @@ struct TransferCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { AppUpdateActions.checkNow(model, ui) { openWindow(id: "main") } }
+                .disabled(model.appUpdater.disabledReason != nil || model.appUpdater.checking)
         }
         CommandGroup(replacing: .newItem) {
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }

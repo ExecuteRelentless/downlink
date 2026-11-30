@@ -30,6 +30,11 @@ fi
 archs="${ARCHS:-arm64 x86_64}"
 universal=""
 [ "$archs" = "arm64 x86_64" ] && universal=1
+# A rehearsal key makes an update.json that shipped apps refuse; never let it reach a real release.
+if [ -n "${DOWNLINK_UPDATE_EXTRA_TRUST:-}" ] && [ -z "$key_file" ]; then
+  echo "make-release: DOWNLINK_UPDATE_EXTRA_TRUST is for rehearsals with DOWNLINK_UPDATE_KEY_FILE; unset it for a release" >&2
+  exit 1
+fi
 
 # The updater only trusts a signed update.json, so check for the key before the long build.
 read_key() { if [ -n "$key_file" ]; then cat "$key_file"; else security find-generic-password -s "$service" -w; fi; }

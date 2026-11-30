@@ -2,8 +2,11 @@ import CryptoKit
 import Foundation
 import DownlinkKit
 
+/// Why `bundletool update-sign` refused to write `update.json`.
 public enum UpdateSigningError: Error, Equatable, CustomStringConvertible {
     case badKey
+    /// Signed, but `AppUpdateCheck.evaluate` would call it invalid.
+    case invalid
     case dmgName(expected: String, found: String)
     /// The envelope does not verify under any key the app trusts.
     case untrusted
@@ -11,6 +14,7 @@ public enum UpdateSigningError: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .badKey: "the private key must be 64 hex characters (32 bytes)"
+        case .invalid: "the app would ignore this update: the version must be like 1.2.1, --min-os like 15.0, and the disk image 1 MB to 1 GB"
         case .dmgName(let expected, let found): "the disk image must be named \(expected), not \(found)"
         case .untrusted: "the app would not trust this update: the key is not in UpdateTrust.publicKeys"
         }
@@ -51,6 +55,10 @@ public enum UpdateSigning {
         let (size, sha256) = try DownloadVerifier.digest(dmg)
         let manifest = UpdateManifest(version: version, build: build, minOS: minOS,
                                       dmg: .init(name: expected, size: size, sha256: sha256), notes: notes)
+        // Judged as by a copy older than any release, on a macOS newer than any minimum.
+        guard AppUpdateCheck.evaluate(manifest, running: SemVer(0, 0, 0), macOS: SemVer(Int.max, 0, 0)) == .offer(manifest) else {
+            throw UpdateSigningError.invalid
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = try encoder.encode(manifest)

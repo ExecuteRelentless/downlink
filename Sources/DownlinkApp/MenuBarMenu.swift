@@ -35,7 +35,7 @@ struct MenuBarMenu: View {
             Button("Update to Downlink \(version)…") { AppUpdateActions.showWhatsNew(ui) { show("main") } }
         } else {
             Button("Check for Updates…") { AppUpdateActions.checkNow(model, ui) { show("main") } }
-                .disabled(model.appUpdater.checking)
+                .disabled(model.appUpdater.disabledReason != nil || model.appUpdater.checking)
         }
         Button("Quit Downlink") { NSApp.terminate(nil) }
     }

@@ -19,6 +19,11 @@ public enum AppUpdateText {
         "Downlink \(manifest.version) needs macOS \(manifest.minOS.hasSuffix(".0") ? String(manifest.minOS.dropLast(2)) : manifest.minOS) or later."
     }
 
+    /// Both copies are out of place: the old one is in the hidden stage folder.
+    public static func restoreFailed(_ path: String) -> String {
+        "Downlink couldn't finish updating or put the old copy back. The old copy is at \(path). Drag it to Applications, or open the disk image and drag Downlink to Applications."
+    }
+
     public static func stageFailure(_ failure: AppUpdateStager.Failure) -> String {
         switch failure {
         case .notTheApp, .wrongVersion, .brokenSignature: unverified
@@ -29,10 +34,8 @@ public enum AppUpdateText {
     public static func refusal(_ refusal: InstallPlan.Refusal) -> String {
         switch refusal {
         case .developmentBuild(let reason): reason
-        case .translocated:
-            "macOS is running a temporary copy of Downlink, so it can't update itself. Quit, drag Downlink into your Applications folder in Finder, open it from there, then update."
-        case .diskImage:
-            "Downlink is running from its disk image, so it can't update itself. Drag Downlink to your Applications folder, open it from there, then update."
+        case .translocated: InstallLocation.translocated.advice! + " Then update."
+        case .diskImage: InstallLocation.diskImage.advice! + " Then update."
         case .notWritable:
             "Downlink can't replace itself in the folder it's in. Download the newest Downlink and drag it to Applications, or ask an administrator to update it."
         case .lowSpace:
