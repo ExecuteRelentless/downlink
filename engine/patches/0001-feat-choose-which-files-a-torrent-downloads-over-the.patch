@@ -7,19 +7,19 @@ Subject: [PATCH] feat: choose which files a torrent downloads over the serve
 ---
  README.md                             |   2 +
  package.json                          |   1 +
- scripts/verify-file-selection.ts      | 177 ++++++++++++++
+ scripts/verify-file-selection.ts      | 178 +++++++++++++
  src/cli/args.ts                       |   4 +
  src/daemon/runtime.ts                 |   3 +
- src/daemon/serve.test.ts              |  82 +++++++
- src/daemon/serve.ts                   |  71 +++++-
- src/download/engine.selection.test.ts | 340 ++++++++++++++++++++++++++
- src/download/engine.ts                | 129 +++++++++-
+ src/daemon/serve.test.ts              |  82 ++++++
+ src/daemon/serve.ts                   |  71 ++++-
+ src/download/engine.selection.test.ts | 363 ++++++++++++++++++++++++++
+ src/download/engine.ts                | 136 +++++++++-
  src/download/history.ts               |   3 +
  src/download/queue.selection.test.ts  | 176 +++++++++++++
  src/download/queue.ts                 |  54 +++-
  src/download/types.ts                 |   2 +
  src/webtorrent.d.ts                   |   7 +
- 14 files changed, 1038 insertions(+), 13 deletions(-)
+ 14 files changed, 1069 insertions(+), 13 deletions(-)
  create mode 100644 scripts/verify-file-selection.ts
  create mode 100644 src/download/engine.selection.test.ts
  create mode 100644 src/download/queue.selection.test.ts
@@ -51,10 +51,10 @@ index db57332..92f53a8 100644
      "prepublishOnly": "npm run build"
 diff --git a/scripts/verify-file-selection.ts b/scripts/verify-file-selection.ts
 new file mode 100644
-index 0000000..22129c9
+index 0000000..0a05b96
 --- /dev/null
 +++ b/scripts/verify-file-selection.ts
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,178 @@
 +/**
 + * Proves a partial file selection really completes against a real webtorrent
 + * peer, leaves the skipped file incomplete, survives a restart, and can be
@@ -69,8 +69,8 @@ index 0000000..22129c9
 + * shares a piece with each neighbour), and the torrent ends exactly on a piece
 + * boundary, which is the case webtorrent's file.downloaded miscounts.
 + *
-+ *   npx tsx scripts/verify-file-selection.ts            (interface lo0)
-+ *   VERIFY_INTERFACE=lo npx tsx scripts/verify-file-selection.ts
++ *   npx tsx scripts/verify-file-selection.ts
++ *   VERIFY_INTERFACE=lo0 npx tsx scripts/verify-file-selection.ts   (bind by name instead)
 + */
 +import WebTorrent from "webtorrent";
 +import { promises as fs } from "node:fs";
@@ -83,7 +83,8 @@ index 0000000..22129c9
 +const SIZES = [3 * PIECE + 5000, 2 * PIECE + 7000, 10 * PIECE - (5 * PIECE + 12000)];
 +const CHOSEN = [0, 2];
 +const TIMEOUT = 30_000;
-+const IFACE = process.env.VERIFY_INTERFACE ?? (process.platform === "darwin" ? "lo0" : "lo");
++// The loopback address works as an interface spec on every OS (interface names differ).
++const IFACE = process.env.VERIFY_INTERFACE ?? "127.0.0.1";
 +
 +function log(msg: string): void {
 +  process.stdout.write(`${msg}\n`);
@@ -510,10 +511,10 @@ index 3178cf8..6195d64 100644
    }
 diff --git a/src/download/engine.selection.test.ts b/src/download/engine.selection.test.ts
 new file mode 100644
-index 0000000..d352b2b
+index 0000000..4cbe8e6
 --- /dev/null
 +++ b/src/download/engine.selection.test.ts
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,363 @@
 +import { EventEmitter } from "node:events";
 +import { describe, it, expect, vi, afterEach } from "vitest";
 +
@@ -775,6 +776,29 @@ index 0000000..d352b2b
 +    engine.destroy();
 +  });
 +
++  // Review finding: a deselected torrent whose choice is cleared before metadata
++  // must still select every file when the metadata lands.
++  it("selects every file on metadata when the choice was cleared before it arrived", async () => {
++    const { engine, torrent } = await engineWith([1]);
++    engine.select("id", undefined);
++    torrent.giveMetadata([10, 20]);
++    expect(calls).toEqual(["select 0", "select 1"]);
++    expect(engine.stats("id")?.total).toBe(30);
++    engine.destroy();
++  });
++
++  // Review finding: a repeated index must not count a file twice.
++  it("counts a repeated index once", async () => {
++    const onMetadata = vi.fn();
++    const { engine, torrent } = await engineWith([2, 0, 2], { onMetadata });
++    torrent.giveMetadata([10, 20, 30]);
++    expect(calls).toEqual(["select 0", "select 2"]);
++    expect(onMetadata).toHaveBeenCalledWith(expect.objectContaining({ total: 40, selected: [0, 2] }));
++    engine.select("id", [1, 1]);
++    expect(engine.stats("id")?.total).toBe(20);
++    engine.destroy();
++  });
++
 +  // A network rebuild re-attaches from the registration, which must carry the
 +  // latest choice.
 +  it("remembers the choice for a torrent that is registered but not attached", async () => {
@@ -855,7 +879,7 @@ index 0000000..d352b2b
 +  });
 +});
 diff --git a/src/download/engine.ts b/src/download/engine.ts
-index 11d1b37..844d11d 100644
+index 11d1b37..b1d6fb1 100644
 --- a/src/download/engine.ts
 +++ b/src/download/engine.ts
 @@ -1,4 +1,4 @@
@@ -902,10 +926,15 @@ index 11d1b37..844d11d 100644
  }
  
  // How long a torn-down client gets to release its sockets before the next one
-@@ -103,9 +119,23 @@ export function applyNetworkPatch(current: NetworkOptions, patch: NetworkPatch):
+@@ -103,9 +119,28 @@ export function applyNetworkPatch(current: NetworkOptions, patch: NetworkPatch):
    return next;
  }
  
++// A choice without repeats, in file order.
++function normalized(selected: number[]): number[] {
++  return [...new Set(selected)].sort((a, b) => a - b);
++}
++
 +function selectedLength(t: Torrent, selected: number[]): number {
 +  return selected.reduce((sum, i) => sum + (t.files[i]?.length ?? 0), 0);
 +}
@@ -926,7 +955,7 @@ index 11d1b37..844d11d 100644
    // Everything add()ed and not yet remove()d, live torrent or not. While the
    // bound interface is down nothing is attached; when it is back, all of this
    // is, with the handlers it was added with.
-@@ -344,12 +374,14 @@ export class TorrentEngine {
+@@ -344,12 +379,14 @@ export class TorrentEngine {
      dir: string,
      handlers: AddHandlers,
      announce?: string[],
@@ -937,11 +966,11 @@ index 11d1b37..844d11d 100644
        dir,
        handlers,
        ...(announce && announce.length > 0 ? { announce } : {}),
-+      ...(selected ? { selected: [...selected] } : {}),
++      ...(selected ? { selected: normalized(selected) } : {}),
      };
      this.registry.set(id, reg);
      if (!this.online || this.rebuilding) return;
-@@ -379,8 +411,16 @@ export class TorrentEngine {
+@@ -379,8 +416,16 @@ export class TorrentEngine {
        // not construct is an error on this torrent, never an uncaught exception.
        const client = this.ensureClient();
        const source = typeof reg.source === "function" ? reg.source() : reg.source;
@@ -959,7 +988,7 @@ index 11d1b37..844d11d 100644
      } catch (e) {
        this.registry.delete(id);
        reg.handlers.onError?.(message(e));
-@@ -389,14 +429,35 @@ export class TorrentEngine {
+@@ -389,14 +434,37 @@ export class TorrentEngine {
      this.torrents.set(id, torrent);
  
      const handlers = reg.handlers;
@@ -967,12 +996,14 @@ index 11d1b37..844d11d 100644
 +    // follows its last chosen file.
 +    let finished = false;
      torrent.on("metadata", () => {
-+      if (reg.selected) {
++      // A deselected torrent selects nothing by itself, so it needs this even when
++      // its choice was cleared (every file) before the metadata arrived.
++      if (reg.selected || this.deselected.has(torrent)) {
 +        const files = torrent.files ?? [];
-+        const wanted = reg.selected.filter((i) => i < files.length);
++        const wanted = (reg.selected ?? []).filter((i) => i < files.length);
 +        // Fail soft: a choice naming no real file downloads everything.
-+        if (reg.selected.length > 0 && wanted.length === 0) delete reg.selected;
-+        else reg.selected = wanted;
++        if (reg.selected && reg.selected.length > 0 && wanted.length === 0) delete reg.selected;
++        else if (reg.selected) reg.selected = wanted;
 +        for (const [i, file] of files.entries()) {
 +          if (!reg.selected || reg.selected.includes(i)) file.select();
 +        }
@@ -996,7 +1027,7 @@ index 11d1b37..844d11d 100644
      torrent.on("ready", () => {
        handlers.onReady?.();
      });
-@@ -458,9 +519,58 @@ export class TorrentEngine {
+@@ -458,9 +526,58 @@ export class TorrentEngine {
    }
  
    // A torrent's file paths relative to its download dir, top-level folder
@@ -1031,7 +1062,7 @@ index 11d1b37..844d11d 100644
 +  select(id: string, selected: number[] | undefined): boolean {
 +    const reg = this.registry.get(id);
 +    if (!reg) return false;
-+    if (selected) reg.selected = [...selected];
++    if (selected) reg.selected = normalized(selected);
 +    else delete reg.selected;
 +    const t = this.torrents.get(id);
 +    if (!t) return true; // attached with the new choice when the client is back
@@ -1057,7 +1088,7 @@ index 11d1b37..844d11d 100644
    }
  
    stats(id: string): TorrentProgress | null {
-@@ -487,6 +597,15 @@ export class TorrentEngine {
+@@ -487,6 +604,15 @@ export class TorrentEngine {
        peers = t.numPeers || 0;
        timeRemaining = typeof t.timeRemaining === "number" && !isNaN(t.timeRemaining) ? t.timeRemaining : Infinity;
        name = t.name || "";

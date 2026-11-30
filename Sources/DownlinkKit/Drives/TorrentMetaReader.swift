@@ -8,6 +8,15 @@ public struct TorrentFile: Equatable, Sendable {
     public init(path: String, length: Int64) {
         (self.path, self.length) = (path, length)
     }
+
+    /// A torrent path's parts inside the item: "Show/S1/e1.mkv" is ["S1", "e1.mkv"].
+    public static func inside(_ path: String) -> [String] {
+        path.split(separator: "/").dropFirst().map(String.init)
+    }
+}
+
+extension [TorrentFile] {
+    public var totalLength: Int64 { reduce(0) { $0 + $1.length } }
 }
 
 /// What the checks know about a torrent: from the .torrent when there is one, otherwise

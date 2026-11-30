@@ -84,10 +84,11 @@ public enum Relocator {
     /// name) go to `destination`, which takes the item's place, keeping their subfolders and
     /// the names they have on disk. The staging folder, with the skipped files' stubs, is
     /// deleted afterwards. Every chosen file is found before anything moves, so a missing one
-    /// fails the move with the staging folder intact.
+    /// fails the move with the staging folder intact, and a move that fails partway puts back
+    /// what it had moved.
     public static func moveChosen(_ item: URL, paths: [String], to destination: URL) throws {
         let moves = try paths.map { path -> (URL, URL) in
-            let inside = path.split(separator: "/").dropFirst().map(String.init)
+            let inside = TorrentFile.inside(path)
             guard let name = inside.last else { throw CocoaError(.fileNoSuchFile) }
             let folder = inside.dropLast().reduce(item) { $0.appendingPathComponent($1) }
             // fs-chunk-store strips reserved characters from each file's own name.
@@ -98,7 +99,16 @@ public enum Relocator {
             let target = inside.dropLast().reduce(destination) { $0.appendingPathComponent($1) }.appendingPathComponent(onDisk)
             return (folder.appendingPathComponent(onDisk), target)
         }
-        for (source, target) in moves { try move(source, to: target) }
+        var done: [(URL, URL)] = []
+        do {
+            for (source, target) in moves {
+                try move(source, to: target)
+                done.append((source, target))
+            }
+        } catch {
+            for (source, target) in done.reversed() { try? FileManager.default.moveItem(at: target, to: source) }
+            throw error
+        }
         try FileManager.default.removeItem(at: item)
     }
 

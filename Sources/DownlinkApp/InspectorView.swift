@@ -29,7 +29,8 @@ struct InspectorView: View {
                         switch ui.inspectorTab {
                         case .general: GeneralFields(row: rows[0])
                         case .activity: ActivityFields(row: rows[0])
-                        case .files: FilesFields(row: rows[0])
+                        // A fresh tab per item: its pending checkboxes and progress are that item's.
+                        case .files: FilesFields(row: rows[0]).id(rows[0].id)
                         }
                     }
                 }

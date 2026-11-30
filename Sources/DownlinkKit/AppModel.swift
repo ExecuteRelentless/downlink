@@ -413,11 +413,12 @@ public final class AppModel {
             // A Restart, folder change or update started another engine meanwhile.
             guard generation == engineGeneration else { _ = await engine.stop(); return }
             let api = DownlinkAPI(endpoint: endpoint)
-            let features = (try? await api.health(timeout: 2).features) ?? nil
+            let features = try? await api.health(timeout: 2).features
             guard generation == engineGeneration else { _ = await engine.stop(); return }
             self.api = api
             engineFeatures = Set(features ?? [])
             enginePhase = .running
+            if features == nil { retryFeatures(api, generation: generation) }
             // Links or files opened before the engine was up (a click that launched the app).
             let waiting = pendingOpens
             pendingOpens = []
@@ -576,7 +577,7 @@ public final class AppModel {
             rows[i].moveFraction = moveFractions[rows[i].id]
             if let files = torrentFiles[rows[i].id] {
                 rows[i].fileCount = files.count
-                rows[i].allBytes = files.reduce(0) { $0 + $1.length }
+                rows[i].allBytes = files.totalLength
             }
         }
         driveRelocations(rows)
@@ -650,8 +651,14 @@ public final class AppModel {
             notice = "That isn't a magnet link or info hash."
             return
         }
-        if chooseFiles && canPickFiles { awaitingPick.insert(id.lowercased()) }
-        add(.magnet(magnet, id: id, facts: nil), to: destination, files: chooseFiles ? [] : nil)
+        add(.magnet(magnet, id: id, facts: nil), to: destination, files: filesToAdd(id, chooseFiles: chooseFiles))
+    }
+
+    /// Choose Files…: the add carries an empty choice, and the sheet opens once the file list is in.
+    private func filesToAdd(_ id: String, chooseFiles: Bool) -> [Int]? {
+        guard chooseFiles, canPickFiles else { return nil }
+        awaitingPick.insert(id.lowercased())
+        return []
     }
 
     /// Opens the file sheet for an item added with Choose Files… once its file list is in. A
@@ -728,10 +735,9 @@ public final class AppModel {
     /// `chooseFiles`: as for `addMagnet`.
     public func download(_ result: SearchResult, to destination: URL? = nil, chooseFiles: Bool = false) {
         if result.sizeBytes > 0 { knownSizes[result.id.lowercased()] = result.sizeBytes }
-        if chooseFiles && canPickFiles { awaitingPick.insert(result.id.lowercased()) }
         add(.magnet(result.magnet, id: result.id, facts: TorrentFacts(
             name: result.name, totalBytes: result.sizeBytes > 0 ? result.sizeBytes : nil)), to: destination,
-            files: chooseFiles ? [] : nil)
+            files: filesToAdd(result.id, chooseFiles: chooseFiles))
     }
 
     // MARK: The add funnel
@@ -936,6 +942,21 @@ public final class AppModel {
         }
     }
 
+    /// A missed `/health` read at start would hide file picking until the next start, so it is
+    /// tried twice more in the background.
+    private func retryFeatures(_ api: DownlinkAPI, generation: Int) {
+        Task { [weak self] in
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, generation == self.engineGeneration else { return }
+                if let health = try? await api.health(timeout: 2) {
+                    if generation == self.engineGeneration { self.engineFeatures = Set(health.features ?? []) }
+                    return
+                }
+            }
+        }
+    }
+
     /// Reads the file list of items that have a .torrent cached and no list yet, off the main
     /// actor; a magnet still fetching metadata is tried again on a later refresh.
     private func loadFileLists(_ rows: [TransferRow]) {
@@ -971,9 +992,12 @@ public final class AppModel {
     private func applyFileChoice(_ id: String, _ payload: [Int]?) async -> Bool {
         guard canPickFiles, let api, let row = transfers([id]).first else { return false }
         if let files = torrentFiles[id], let entry = ledger[id] {
-            var facts = TorrentFacts(name: row.name, files: files, totalBytes: files.reduce(0) { $0 + $1.length }).choosing(payload)
-            let have = Int64(Double(row.totalBytes ?? 0) * Double(row.progress) / 100)
-            if let wanted = facts.totalBytes, wanted > (row.totalBytes ?? 0) {
+            var facts = TorrentFacts(name: row.name, files: files, totalBytes: files.totalLength).choosing(payload)
+            // Compared with the files chosen now, not the row's size: an item added with Choose
+            // Files… shows the search result's whole size until something is chosen.
+            let current = FileSelection(lengths: files.map(\.length), selected: row.selectedFiles).chosenBytes
+            let have = row.selectedFiles?.isEmpty == true ? 0 : Int64(Double(current) * Double(row.progress) / 100)
+            if let wanted = facts.totalBytes, wanted > current {
                 facts.totalBytes = wanted - have
                 let info = await inspect(URL(fileURLWithPath: entry.requestedDir, isDirectory: true))
                 let staging = info.isStaged ? await inspect(environment.stagingDir) : nil
@@ -1306,7 +1330,7 @@ public final class AppModel {
             // Measure the copy as it lands, alongside the move, every 2 s (a slow USB drive or
             // share shouldn't spend its time answering us).
             let measure = Task { [weak self] in
-                let chosenBytes = chosen?.reduce(0) { $0 + $1.length }
+                let chosenBytes = chosen?.totalLength
                 let total = await Task.detached { chosenBytes ?? MoveProgress.bytes(at: source) }.value
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
@@ -1613,31 +1637,5 @@ extension AppModel {
             if let i = counts.firstIndex(where: { $0.name == name }) { counts[i].paused += 1 } else { counts.append((name, 1)) }
         }
         return counts
-    }
-}
-
-/// A result handed out of a main-actor closure that runs later.
-@MainActor final class Box<T> {
-    var value: T
-    init(_ value: T) { self.value = value }
-}
-
-/// What the file sheet asks about.
-public struct FilePick: Identifiable, Sendable {
-    public enum Kind: Sendable {
-        /// An opened .torrent, not added yet.
-        case torrent(Data)
-        /// An item already added with Choose Files… (`files: []`), waiting for its choice.
-        case added(id: String)
-    }
-
-    public let id = UUID()
-    public var kind: Kind
-    public var name: String
-    public var files: [TorrentFile]
-    public var destination: URL?
-
-    public init(kind: Kind, name: String, files: [TorrentFile], destination: URL?) {
-        (self.kind, self.name, self.files, self.destination) = (kind, name, files, destination)
     }
 }

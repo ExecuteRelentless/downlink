@@ -39,7 +39,7 @@ public enum FinishedItemLocator {
         guard let selected else { return nil }
         var paths = Set<String>()
         for index in selected where files.indices.contains(index) {
-            let inside = files[index].path.split(separator: "/").dropFirst().map(String.init)
+            let inside = TorrentFile.inside(files[index].path)
             guard let name = inside.last else { continue }
             let folder = inside.dropLast()
             paths.insert((folder + [name]).joined(separator: "/"))

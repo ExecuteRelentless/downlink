@@ -120,11 +120,12 @@ public enum TransferMerger {
             if let total, total > 0, dto.speed > 0, dto.progress > 0, dto.progress < 100 {
                 eta = Double(100 - dto.progress) / 100 * Double(total) / dto.speed
             }
-            return DownloadRow(
+            var row = DownloadRow(
                 id: dto.id, name: dto.name, status: dto.status, progress: dto.progress, totalBytes: total,
                 speed: dto.speed, peers: dto.peers, eta: eta, error: saved?.error, magnet: saved?.magnet,
                 dir: saved?.dir, addedAt: saved?.addedAt.map { Date(timeIntervalSince1970: $0 / 1000) })
-            .with(\.selectedFiles, saved?.selectedFiles)
+            row.selectedFiles = saved?.selectedFiles
+            return row
         }
 
         let seeds = Dictionary(input.snapshot.seeds.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -162,29 +163,14 @@ public enum TransferMerger {
                     break
                 }
             }
-            return FinishedRow(
+            var row = FinishedRow(
                 id: item.id, name: item.name ?? item.id, sizeBytes: item.sizeBytes, dir: item.dir,
                 completedAt: item.completedAt.map { Date(timeIntervalSince1970: $0 / 1000) },
                 magnet: item.magnet, sharing: sharing)
-            .with(\.selectedFiles, item.selectedFiles)
+            row.selectedFiles = item.selectedFiles
+            return row
         }
         return MergeResult(downloads: downloads, finished: finished, uploaded: uploaded,
                            sharingCount: sharingCount, uploadRate: uploadRate)
-    }
-}
-
-extension DownloadRow {
-    func with<T>(_ key: WritableKeyPath<DownloadRow, T>, _ value: T) -> DownloadRow {
-        var copy = self
-        copy[keyPath: key] = value
-        return copy
-    }
-}
-
-extension FinishedRow {
-    func with<T>(_ key: WritableKeyPath<FinishedRow, T>, _ value: T) -> FinishedRow {
-        var copy = self
-        copy[keyPath: key] = value
-        return copy
     }
 }

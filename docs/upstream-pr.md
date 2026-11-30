@@ -18,7 +18,7 @@ Nothing here has been opened or pushed. The issue goes first. The PR follows onl
 
 3. Open the issue below, link it from the PR, and open the PR against `main`.
 
-The commit touches 14 files: engine, queue, history, types, runtime, serve, the webtorrent typings, 2 help lines, 1 README paragraph, 3 test files and the verify script. `npm test` was 514 tests before and 554 after, and `npm run typecheck` is clean.
+The commit touches 14 files: engine, queue, history, types, runtime, serve, the webtorrent typings, 2 help lines, 1 README paragraph, 3 test files and the verify script. `npm test` was 514 tests before and 556 after, and `npm run typecheck` is clean.
 
 ## Issue
 
@@ -62,7 +62,7 @@ Closes #<issue>. Front ends built on `serve` can choose which files of a multi-f
 ### Checklist
 
 - [x] `npm run typecheck` is clean
-- [x] `npm test` passes (554)
+- [x] `npm test` passes (556)
 - [x] New logic has a test
 - [x] No key added
 - [x] No `Store` field added

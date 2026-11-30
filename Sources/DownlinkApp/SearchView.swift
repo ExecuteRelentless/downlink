@@ -229,7 +229,9 @@ private struct DownloadButton: View {
                 DestinationMenuItems { model.download(result, to: $0) }
                 if model.canPickFiles {
                     Divider()
-                    Button("Choose Files…") { model.download(result, chooseFiles: true) }
+                    Menu("Choose Files and Download To") {
+                        DestinationMenuItems { model.download(result, to: $0, chooseFiles: true) }
+                    }
                 }
             } primaryAction: {
                 model.download(result)

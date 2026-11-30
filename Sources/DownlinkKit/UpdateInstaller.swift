@@ -168,7 +168,11 @@ public enum EngineSelfTest {
         let features: [String]
         do {
             let endpoint = try await engine.start()
-            features = (try? await DownlinkAPI(endpoint: endpoint).health().features ?? []) ?? []
+            guard let health = try? await DownlinkAPI(endpoint: endpoint).health() else {
+                _ = await engine.stop()
+                return .failed("serve did not answer /health")
+            }
+            features = health.features ?? []
         } catch {
             return .failed("serve did not become healthy")
         }

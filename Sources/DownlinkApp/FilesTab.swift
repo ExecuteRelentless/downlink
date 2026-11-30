@@ -25,7 +25,8 @@ struct FilesFields: View {
                 footer(shown)
             }
             .onChange(of: row.selectedFiles) { if pending == nil { selection = nil } }
-            .task(id: row.id) { await follow() }
+            // Restarts when the item finishes, so a finished item stops polling.
+            .task(id: row.isUnfinished) { await follow() }
         } else {
             Text(row.isUnfinished ? "The file list arrives with the torrent's details from its peers." : "No file list for this item.")
                 .foregroundStyle(.secondary)
@@ -89,7 +90,8 @@ struct FilesFields: View {
     /// The engine's per-file progress, every second while the tab shows an unfinished item.
     private func follow() async {
         while !Task.isCancelled {
-            if row.isUnfinished, let list = await model.liveFiles(row.id) {
+            guard row.isUnfinished else { return }
+            if let list = await model.liveFiles(row.id) {
                 live = Dictionary(list.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
             }
             try? await Task.sleep(for: .seconds(1))
@@ -139,9 +141,8 @@ private struct FileLine: View {
 
     /// "Show/S1/e1.mkv" reads as "e1.mkv" in "S1"; the torrent's own folder is left out.
     private var parts: (name: String, folder: String) {
-        let components = file.path.split(separator: "/").map(String.init)
-        let name = components.last ?? file.path
-        return (name, components.dropFirst().dropLast().joined(separator: "/"))
+        let inside = TorrentFile.inside(file.path)
+        return (inside.last ?? file.path, inside.dropLast().joined(separator: "/"))
     }
 
     var body: some View {

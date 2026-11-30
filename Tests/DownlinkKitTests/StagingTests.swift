@@ -138,6 +138,21 @@ import DownlinkKit
         #expect(FileManager.default.fileExists(atPath: dir.path("Staging/Show").path))
     }
 
+    /// Review finding: a move that fails partway puts back what it moved, so Try Again starts
+    /// from a whole staging folder.
+    @Test func aMoveThatFailsPartwayPutsTheMovedFilesBack() throws {
+        let dir = try TempDir()
+        try dir.file("Staging/Show/a.mkv", "a")
+        try dir.file("Staging/Show/sub/b.mkv", "b")
+        try dir.file("cloud/Show/sub", "a file where the folder must go")
+        #expect(throws: (any Error).self) {
+            try Relocator.moveChosen(dir.path("Staging/Show"), paths: ["Show/a.mkv", "Show/sub/b.mkv"], to: dir.path("cloud/Show"))
+        }
+        #expect(try String(contentsOf: dir.path("Staging/Show/a.mkv"), encoding: .utf8) == "a")
+        #expect(FileManager.default.fileExists(atPath: dir.path("Staging/Show/sub/b.mkv").path))
+        #expect(!FileManager.default.fileExists(atPath: dir.path("cloud/Show/a.mkv").path))
+    }
+
     @Test func aMissingSourceThrows() throws {
         let dir = try TempDir()
         #expect(throws: (any Error).self) { try Relocator.move(dir.path("gone.mkv"), into: dir.path("cloud")) }
