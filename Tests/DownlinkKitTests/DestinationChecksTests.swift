@@ -82,6 +82,25 @@ indirect enum B {
         TorrentFacts(name: name, files: files.map { TorrentFile(path: $0.0, length: $0.1) }, totalBytes: total)
     }
 
+    /// With files picked, the checks see only those: the space they need and the largest of them.
+    @Test func onlyTheChosenFilesAreChecked() {
+        let pack = facts(total: 9 * Self.gb, files: [("Pack/big.mkv", 5 * Self.gb), ("Pack/a.mkv", 3 * Self.gb), ("Pack/b.srt", Self.gb)])
+        let chosen = pack.choosing([1, 2])
+        #expect(chosen.totalBytes == 4 * Self.gb)
+        #expect(chosen.files.map(\.path) == ["Pack/a.mkv", "Pack/b.srt"])
+        #expect(pack.choosing(nil) == pack)
+        #expect(pack.choosing([7]) == pack, "a choice naming no real file means every file")
+
+        let small = drive(available: 6 * Self.gb)
+        #expect(DestinationChecks.preAdd(small, facts: pack).first?.isRefusal == true)
+        #expect(DestinationChecks.preAdd(small, facts: chosen).isEmpty)
+        let fat = drive(type: "msdos")
+        #expect(DestinationChecks.preAdd(fat, facts: pack).contains { if case .fileTooLarge = $0 { true } else { false } })
+        #expect(!DestinationChecks.preAdd(fat, facts: chosen).contains { if case .fileTooLarge = $0 { true } else { false } })
+        // No file list (a bare magnet): nothing to narrow.
+        #expect(facts(total: 9 * Self.gb).choosing([0]) == facts(total: 9 * Self.gb))
+    }
+
     @Test func spaceKeepsTwoHundredMegabytesOfHeadroom() {
         let free = 10 * Self.gb
         let fits = 10 * Self.gb - DestinationChecks.headroom

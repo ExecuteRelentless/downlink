@@ -15,6 +15,8 @@ public struct DownloadRow: Identifiable, Equatable, Sendable {
     /// The folder it downloads into (queue.json).
     public var dir: String?
     public var addedAt: Date?
+    /// The files picked (queue.json); nil means every file, empty means none chosen yet.
+    public var selectedFiles: [Int]?
 
     public init(id: String, name: String, status: DownloadStatus, progress: Int, totalBytes: Int64?, speed: Double,
                 peers: Int, eta: Double?, error: String?, magnet: String?, dir: String? = nil, addedAt: Date? = nil) {
@@ -65,6 +67,8 @@ public struct FinishedRow: Identifiable, Equatable, Sendable {
     public var completedAt: Date?
     public var magnet: String?
     public var sharing: Sharing
+    /// The files that were downloaded, when not all of them (history.json).
+    public var selectedFiles: [Int]?
 
     public init(id: String, name: String, sizeBytes: Int64?, dir: String?, completedAt: Date?, magnet: String?, sharing: Sharing) {
         (self.id, self.name, self.sizeBytes, self.dir, self.completedAt, self.magnet, self.sharing) = (id, name, sizeBytes, dir, completedAt, magnet, sharing)
@@ -120,6 +124,7 @@ public enum TransferMerger {
                 id: dto.id, name: dto.name, status: dto.status, progress: dto.progress, totalBytes: total,
                 speed: dto.speed, peers: dto.peers, eta: eta, error: saved?.error, magnet: saved?.magnet,
                 dir: saved?.dir, addedAt: saved?.addedAt.map { Date(timeIntervalSince1970: $0 / 1000) })
+            .with(\.selectedFiles, saved?.selectedFiles)
         }
 
         let seeds = Dictionary(input.snapshot.seeds.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -136,7 +141,7 @@ public enum TransferMerger {
             return HistoryFileItem(
                 id: seed.id, name: seed.name,
                 sizeBytes: (saved?.totalBytes).flatMap { $0 > 0 ? $0 : nil } ?? input.knownSizes[seed.id.lowercased()],
-                magnet: saved?.magnet, dir: saved?.dir)
+                magnet: saved?.magnet, dir: saved?.dir, selectedFiles: saved?.selectedFiles)
         }
         let finished = (fresh + input.history.filter { !inFlight.contains($0.id) }).map { item in
             var sharing = Sharing.notSharing
@@ -161,8 +166,25 @@ public enum TransferMerger {
                 id: item.id, name: item.name ?? item.id, sizeBytes: item.sizeBytes, dir: item.dir,
                 completedAt: item.completedAt.map { Date(timeIntervalSince1970: $0 / 1000) },
                 magnet: item.magnet, sharing: sharing)
+            .with(\.selectedFiles, item.selectedFiles)
         }
         return MergeResult(downloads: downloads, finished: finished, uploaded: uploaded,
                            sharingCount: sharingCount, uploadRate: uploadRate)
+    }
+}
+
+extension DownloadRow {
+    func with<T>(_ key: WritableKeyPath<DownloadRow, T>, _ value: T) -> DownloadRow {
+        var copy = self
+        copy[keyPath: key] = value
+        return copy
+    }
+}
+
+extension FinishedRow {
+    func with<T>(_ key: WritableKeyPath<FinishedRow, T>, _ value: T) -> FinishedRow {
+        var copy = self
+        copy[keyPath: key] = value
+        return copy
     }
 }

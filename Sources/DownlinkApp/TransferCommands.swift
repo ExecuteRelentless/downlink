@@ -62,6 +62,8 @@ struct TransferCommands: Commands {
             Button("Remove All Finished From List") { ui.remove(finishedIds, deleteFiles: false, model) }
                 .disabled(finishedIds.isEmpty)
             Divider()
+            Button("Choose Files…") { ui.selection.first.map { ui.chooseFiles($0, openWindow) } }
+                .disabled(!MainWindowState.canChooseFiles(ui.selectedRows(model), model))
             Button("Show in Finder") { ui.selectedRows(model).forEach { ui.reveal($0, model) } }
                 .keyboardShortcut("r")
                 .disabled(ui.selection.isEmpty)
@@ -174,6 +176,9 @@ struct TransferContextMenu: View {
                     .help(TransferCommands.onlineShareHelp)
             }
             Divider()
+            if MainWindowState.canChooseFiles(rows, model) {
+                Button("Choose Files…") { ui.chooseFiles(rows[0].id, openWindow) }
+            }
             Button("Open") { rows.first.map { ui.open($0, model) } }
                 .disabled(!(rows.count == 1 && MainWindowState.isOpenable(rows[0])))
             Button("Show in Finder") { rows.forEach { ui.reveal($0, model) } }

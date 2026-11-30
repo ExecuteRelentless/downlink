@@ -50,3 +50,16 @@ public struct FileSelection: Equatable, Sendable {
     /// before it can be sent.
     public mutating func selectNone() { chosen = [] }
 }
+
+extension TorrentFacts {
+    /// Only the chosen files, so the space and file-size checks see what will really be
+    /// written. Unchanged without a choice, without a file list, or for a choice naming no
+    /// real file (which downloads everything).
+    public func choosing(_ selected: [Int]?) -> TorrentFacts {
+        guard let selected, !files.isEmpty else { return self }
+        let selection = FileSelection(lengths: files.map(\.length), selected: selected)
+        guard !selection.allChosen else { return self }
+        let kept = files.indices.filter(selection.isChosen).map { files[$0] }
+        return TorrentFacts(name: name, files: kept, totalBytes: selection.chosenBytes)
+    }
+}

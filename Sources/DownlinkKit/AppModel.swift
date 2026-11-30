@@ -81,6 +81,9 @@ public final class AppModel {
     @ObservationIgnored private var moveFractions: [String: Double] = [:]
     @ObservationIgnored private var pendingOpens: [ExternalOpen] = []
     @ObservationIgnored private var torrentCopied: Set<String> = []
+    /// Each item's files, read once from the .torrent torlink keeps for it.
+    public private(set) var torrentFiles: [String: [TorrentFile]] = [:]
+    @ObservationIgnored private var fileListsLoading: Set<String> = []
     public private(set) var totals = TransferTotals.zero
     /// Settings' "Show transfer speeds on the Dock icon". Observable, unlike `settings`.
     public var dockBadge: Bool {
@@ -563,7 +566,14 @@ public final class AppModel {
             TransferList.unify(downloads: result.downloads, finished: result.finished, missing: missing),
             ledger: ledger, mounted: mountedPaths, missingFinal: missingFinal)
         markVerifying(&rows)
-        for i in rows.indices { rows[i].moveFraction = moveFractions[rows[i].id] }
+        loadFileLists(rows)
+        for i in rows.indices {
+            rows[i].moveFraction = moveFractions[rows[i].id]
+            if let files = torrentFiles[rows[i].id] {
+                rows[i].fileCount = files.count
+                rows[i].allBytes = files.reduce(0) { $0 + $1.length }
+            }
+        }
         driveRelocations(rows)
         saveTorrentCopies(rows)
         if transfers != rows {
@@ -862,6 +872,65 @@ public final class AppModel {
             guard let total = d.totalBytes, total > 0,
                   let dir = ledger[d.id]?.engineDir ?? d.dir, mount(of: dir) == volume else { return sum }
             return sum + total * Int64(100 - d.progress) / 100
+        }
+    }
+
+    /// Reads the file list of items that have a .torrent cached and no list yet, off the main
+    /// actor; a magnet still fetching metadata is tried again on a later refresh.
+    private func loadFileLists(_ rows: [TransferRow]) {
+        for row in rows where torrentFiles[row.id] == nil && !fileListsLoading.contains(row.id) {
+            let id = row.id
+            fileListsLoading.insert(id)
+            Task { [weak self] in
+                guard let self else { return }
+                let files = await self.cachedFacts(id)?.files ?? []
+                self.fileListsLoading.remove(id)
+                if !files.isEmpty { self.torrentFiles[id] = files }
+            }
+        }
+    }
+
+    // MARK: Files
+
+    /// The engine's live view of an item's files (progress and choice), or nil without one.
+    public func liveFiles(_ id: String) async -> [EngineFile]? {
+        guard canPickFiles, let api else { return nil }
+        return try? await api.files(id: id)
+    }
+
+    /// Changes which files an unfinished download fetches; nil means every file. Taking on
+    /// more runs the space and file-size checks first and refuses with their alert. False
+    /// when nothing changed.
+    public func chooseFiles(_ id: String, _ payload: [Int]?) async -> Bool {
+        let done = Box(false)
+        await enqueue { [weak self] in done.value = await self?.applyFileChoice(id, payload) ?? false }.value
+        return done.value
+    }
+
+    private func applyFileChoice(_ id: String, _ payload: [Int]?) async -> Bool {
+        guard canPickFiles, let api, let row = transfers([id]).first else { return false }
+        if let files = torrentFiles[id], let entry = ledger[id] {
+            var facts = TorrentFacts(name: row.name, files: files, totalBytes: files.reduce(0) { $0 + $1.length }).choosing(payload)
+            let have = Int64(Double(row.totalBytes ?? 0) * Double(row.progress) / 100)
+            if let wanted = facts.totalBytes, wanted > (row.totalBytes ?? 0) {
+                facts.totalBytes = wanted - have
+                let info = await inspect(URL(fileURLWithPath: entry.requestedDir, isDirectory: true))
+                let staging = info.isStaged ? await inspect(environment.stagingDir) : nil
+                let findings = DestinationChecks.postMetadata(
+                    info, facts: facts, reserved: reservedBytes(onVolumeOf: (staging ?? info).path, excluding: id), staging: staging)
+                if let refusal = findings.first {
+                    await ask(refusal.alert)
+                    return false
+                }
+            }
+        }
+        do {
+            try await api.selectFiles(id: id, payload)
+            refreshSoon()
+            return true
+        } catch {
+            notice = Self.describe(error)
+            return false
         }
     }
 
@@ -1470,4 +1539,10 @@ extension AppModel {
         }
         return counts
     }
+}
+
+/// A result handed out of a main-actor closure that runs later.
+@MainActor final class Box<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
 }

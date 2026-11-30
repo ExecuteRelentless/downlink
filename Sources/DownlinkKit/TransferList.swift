@@ -32,6 +32,11 @@ public struct TransferRow: Identifiable, Equatable, Sendable {
     public var moveFraction: Double?
     /// The engine restarted under it and is re-checking the data already on disk.
     public var verifying = false
+    /// The files picked; nil means every file, empty means none chosen yet.
+    public var selectedFiles: [Int]?
+    /// From the torrent's metadata once the app has read it: how many files, and all their bytes.
+    public var fileCount: Int?
+    public var allBytes: Int64?
 
     public init(
         id: String, name: String, state: TransferState, progress: Int = 0, totalBytes: Int64? = nil,
@@ -85,16 +90,19 @@ public enum TransferList {
         case .completed: .finished
         case .unknown: .unknown
         }
-        return TransferRow(
+        var row = TransferRow(
             id: d.id, name: d.name, state: state, progress: state == .finished ? 100 : d.progress,
             totalBytes: d.totalBytes, downSpeed: d.speed, peers: d.peers, eta: d.eta, error: d.error,
             magnet: d.magnet, dir: d.dir, addedAt: d.addedAt)
+        row.selectedFiles = d.selectedFiles
+        return row
     }
 
     private static func row(_ f: FinishedRow, missing: Bool) -> TransferRow {
         var row = TransferRow(
             id: f.id, name: f.name, state: missing ? .missing : .finished, progress: 100, totalBytes: f.sizeBytes,
             magnet: f.magnet, dir: f.dir, completedAt: f.completedAt)
+        row.selectedFiles = f.selectedFiles
         switch f.sharing {
         case .sharing(let peers, let uploaded, let rate):
             (row.state, row.peers, row.uploaded, row.upSpeed) = (.seeding, peers, uploaded, rate)
@@ -105,6 +113,15 @@ public enum TransferList {
         }
         return row
     }
+}
+
+extension TransferRow {
+    /// Still downloading, waiting, paused or failed: its files can change.
+    public var isUnfinished: Bool { [.downloading, .queued, .paused, .failed, .unknown].contains(state) }
+    /// Only some of its files are downloading (or were downloaded).
+    public var isPartial: Bool { selectedFiles != nil }
+    /// Added with Choose Files… and nothing picked yet.
+    public var awaitingChoice: Bool { selectedFiles?.isEmpty == true && isUnfinished }
 }
 
 extension TransferRow {

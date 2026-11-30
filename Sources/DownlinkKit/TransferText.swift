@@ -4,6 +4,24 @@ import Foundation
 public enum TransferText {
     /// The second line: how much is here, and how long the rest takes.
     public static func progressLine(_ row: TransferRow) -> String {
+        if row.awaitingChoice { return row.fileCount.map { "\($0) files" } ?? "Getting the file list…" }
+        return base(row) + (filesSuffix(row).map { " · \($0)" } ?? "")
+    }
+
+    /// "8 of 12 files" for an item downloading only some of its files.
+    public static func filesSuffix(_ row: TransferRow) -> String? {
+        guard let chosen = row.selectedFiles, let count = row.fileCount, chosen.count < count else { return nil }
+        return "\(chosen.count) of \(count) files"
+    }
+
+    /// The inspector's Size: "4.20 GB chosen of 31.5 GB" when only some files download.
+    public static func sizeField(_ row: TransferRow) -> String {
+        guard let total = row.totalBytes, total > 0 else { return "Unknown" }
+        guard filesSuffix(row) != nil, let all = row.allBytes, all > total else { return Format.bytes(total) }
+        return "\(Format.bytes(total)) chosen of \(Format.bytes(all))"
+    }
+
+    private static func base(_ row: TransferRow) -> String {
         switch row.state {
         case .downloading: amount(row, eta: true)
         case .queued, .paused, .failed: amount(row, eta: false)
@@ -19,6 +37,7 @@ public enum TransferText {
     /// knows about the drive comes first.
     public static func statusLine(_ row: TransferRow) -> String {
         if let text = placementStatus(row)?.full { return text }
+        if row.awaitingChoice { return "Choose files to start" }
         return switch row.state {
         case .downloading where row.peers == 0 && row.verifying && row.progress > 0: "Checking downloaded data…"
         case .downloading where row.peers == 0:
@@ -38,6 +57,7 @@ public enum TransferText {
     /// The right-hand text of a compact row.
     public static func compactStatus(_ row: TransferRow) -> String {
         if let text = placementStatus(row)?.compact { return text }
+        if row.awaitingChoice { return "Choose files" }
         return switch row.state {
         case .downloading where row.peers == 0 && row.verifying && row.progress > 0: "Checking…"
         case .downloading:

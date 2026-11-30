@@ -15,6 +15,7 @@ struct InspectorView: View {
                 Picker("Section", selection: $ui.inspectorTab) {
                     Label("General", systemImage: "info.circle").tag(InspectorTab.general)
                     Label("Activity", systemImage: "waveform.path.ecg").tag(InspectorTab.activity)
+                    Label("Files", systemImage: "list.bullet").tag(InspectorTab.files)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -24,10 +25,12 @@ struct InspectorView: View {
                 Group {
                     if rows.count > 1 {
                         SummaryFields(rows: rows)
-                    } else if ui.inspectorTab == .general {
-                        GeneralFields(row: rows[0])
                     } else {
-                        ActivityFields(row: rows[0])
+                        switch ui.inspectorTab {
+                        case .general: GeneralFields(row: rows[0])
+                        case .activity: ActivityFields(row: rows[0])
+                        case .files: FilesFields(row: rows[0])
+                        }
                     }
                 }
                 .font(.callout)
@@ -110,7 +113,7 @@ private struct GeneralFields: View {
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
             Field("Name") { Text(row.name).textSelection(.enabled).lineLimit(3) }
-            Field("Size") { Text(row.totalBytes.map { Format.bytes($0) } ?? "Unknown") }
+            Field("Size") { Text(TransferText.sizeField(row)) }
             Field("Where") {
                 let place = model.whereLine(row)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {

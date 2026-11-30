@@ -5,7 +5,7 @@ import DownlinkKit
 import UniformTypeIdentifiers
 
 enum InspectorTab: String, CaseIterable {
-    case general, activity
+    case general, activity, files
 }
 
 /// A confirmation waiting on the user before Remove or Remove and Delete runs.
@@ -58,6 +58,18 @@ final class MainWindowState {
 
     func toggleInspector(_ open: OpenWindowAction, _ dismiss: DismissWindowAction) {
         if inspectorOpen { dismiss(id: "inspector") } else { open(id: "inspector") }
+    }
+
+    /// Choose Files…: the inspector on its Files tab for this one transfer.
+    func chooseFiles(_ id: String, _ open: OpenWindowAction) {
+        selection = [id]
+        inspectorTab = .files
+        open(id: "inspector")
+    }
+
+    /// One unfinished transfer, on an engine that picks files.
+    static func canChooseFiles(_ rows: [TransferRow], _ model: AppModel) -> Bool {
+        rows.count == 1 && rows[0].isUnfinished && model.canPickFiles
     }
 
     // MARK: Adding
