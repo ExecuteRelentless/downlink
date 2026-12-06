@@ -12,6 +12,16 @@ public struct LatestRelease: Equatable, Sendable {
     }
 }
 
+/// The outcome of `UpdateCheck.offer`.
+public enum TorlnkOffer: Equatable, Sendable {
+    /// Nothing newer, or a newer one already turned down.
+    case nothing
+    /// Offer the Update button.
+    case install(SemVer)
+    /// Out on npm, but it arrives with the next Downlink update.
+    case withNextApp(SemVer)
+}
+
 /// Is a newer torlnk on npm? Search sources are compiled into the CLI, so updating torlnk is
 /// how new sources reach the app.
 public enum UpdateCheck {
@@ -19,6 +29,15 @@ public enum UpdateCheck {
 
     public static func isNewer(_ latest: String, than installed: SemVer) -> Bool {
         SemVer(parsing: latest).map { $0 > installed } ?? false
+    }
+
+    /// What to do with the newest torlnk the registry named. A bundled engine with features of
+    /// its own (the file picking patch) is newer than any npm release can be, so new torlink
+    /// reaches it only with a Downlink update; offering npm's would only end in a refusal.
+    public static func offer(latestKnown: SemVer?, installed: SemVer, rejected: Set<SemVer>, bundledFeatures: [String]) -> TorlnkOffer {
+        guard let latest = latestKnown, latest > installed else { return .nothing }
+        if !bundledFeatures.isEmpty { return .withNextApp(latest) }
+        return rejected.contains(latest) ? .nothing : .install(latest)
     }
 
     /// At most once every 24 hours.

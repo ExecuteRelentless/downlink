@@ -7,14 +7,20 @@
 #      the app's tests against it, so a torlink change that breaks the app
 #      shows up before anyone presses Update,
 #   3. checks that engine/patches still apply to that release's tag, so a
-#      rebase is known about before the next pin bump.
-# A failure posts a macOS notification; everything is logged to
-# ~/Library/Logs/Downlink/upstream-watch.log.
+#      rebase is known about before the next pin bump,
+#   4. when that release is newer than the pin, prepares the engine the next
+#      Downlink release would ship (bump-engine, torlink's tests with the
+#      patch, make-engine, the app's tests) in the clone and its own build
+#      cache. Nothing is committed; the next run's reset drops the bump.
+# A failure posts a macOS notification, and so does a new torlink that is
+# ready for a release or needs a rebase (once per version, outcome and repo
+# commit); everything is logged to ~/Library/Logs/Downlink/upstream-watch.log.
 #
 # usage: upstream-watch.sh <owner/repo>
 set -uo pipefail
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# UPSTREAM_WATCH_BIN puts stub tools first, for UpstreamWatchTests.
+export PATH="${UPSTREAM_WATCH_BIN:+$UPSTREAM_WATCH_BIN:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 REPO="${1:?usage: upstream-watch.sh <owner/repo>}"
 WORK="$HOME/Library/Caches/Downlink/upstream-watch"
 LOG_DIR="$HOME/Library/Logs/Downlink"
@@ -27,6 +33,19 @@ fail() {
   say "FAILED: $1"
   osascript -e "display notification \"$1 (see ~/Library/Logs/Downlink)\" with title \"Downlink torlink check\"" >/dev/null 2>&1 || true
   exit 1
+}
+# notice <outcome> <text> <exit status>: a result about torlink $VER, posted once.
+notice() {
+  local key
+  key="$VER $1 $(git -C "$WORK/repo" rev-parse --short HEAD)"
+  say "$2"
+  if [ "$(cat "$WORK/last-notice" 2>/dev/null)" = "$key" ]; then
+    say "(notified already)"
+  else
+    osascript -e "display notification \"$2\" with title \"Downlink torlink check\"" >/dev/null 2>&1 || true
+    echo "$key" >"$WORK/last-notice"
+  fi
+  exit "$3"
 }
 
 say "---- start ($REPO)"
@@ -44,7 +63,8 @@ LATEST="$("$TMP/node_modules/.bin/torlnk" --version 2>/dev/null | tail -1)"
 say "testing against $LATEST"
 
 cd "$WORK/repo" || fail "watch clone missing"
-run_tests() { DOWNLINK_TEST_TORLNK="$TMP/node_modules/.bin/torlnk" swift test >"$TMP/test.log" 2>&1; }
+# run_tests [VAR=value...]: the app's tests with those variables set.
+run_tests() { env "$@" swift test >"$TMP/test.log" 2>&1; }
 # The suite has timing checks, so a busy Mac fails it; wait for the load to drop and try once more.
 calm() {
   for _ in $(seq 1 30); do
@@ -52,15 +72,17 @@ calm() {
     sleep 60
   done
 }
-run_tests || {
+tests_pass() {
+  run_tests "$@" && return
   say "first run failed (load $(sysctl -n vm.loadavg)): $(grep -E 'Test run with' "$TMP/test.log" | tail -1)"
   calm
   say "retrying (load $(sysctl -n vm.loadavg))"
-  run_tests || {
+  run_tests "$@" || {
     tail -30 "$TMP/test.log"
-    fail "Downlink tests fail against $LATEST"
+    return 1
   }
 }
+tests_pass DOWNLINK_TEST_TORLNK="$TMP/node_modules/.bin/torlnk" || fail "Downlink tests fail against $LATEST"
 say "tests pass against $LATEST: $(grep -E 'Test run with' "$TMP/test.log" | tail -1)"
 
 # The bundled torlnk carries engine/patches; a release they no longer apply to needs a rebase.
@@ -74,8 +96,34 @@ TAG_COMMIT="$(echo "$TAGS" | awk '/\^\{\}$/ { print $1 }')"
 [ -n "$TAG_COMMIT" ] || fail "torlink has no tag v$VER"
 git init -q "$TMP/src" && git -C "$TMP/src" fetch -q --depth 1 "$TORLINK_REPO" "$TAG_COMMIT" \
   && git -C "$TMP/src" -c advice.detachedHead=false checkout -q FETCH_HEAD || fail "could not fetch torlink v$VER"
+REBASE="torlink $VER needs a manual rebase of the file picking patch."
 for PATCH in "$WORK/repo"/engine/patches/*.patch; do
   [ -f "$PATCH" ] || continue
-  git -C "$TMP/src" apply --check "$PATCH" || fail "$(basename "$PATCH") needs a rebase onto torlink v$VER"
+  git -C "$TMP/src" apply --check "$PATCH" || notice rebase "$REBASE" 1
 done
 say "engine/patches apply to torlink v$VER ($TAG_COMMIT)"
+
+PIN="$(sed -n 's/.*"torlnk": "\([^"]*\)".*/\1/p' engine/package.json)"
+[ -n "$PIN" ] || fail "could not read the torlnk pin in engine/package.json"
+NEWEST="$(printf '%s\n%s\n' "$PIN" "$VER" | sort -V | tail -1)"
+[ "$VER" != "$PIN" ] && [ "$NEWEST" = "$VER" ] || { say "pin is current ($PIN)"; exit 0; }
+# The engine the next release would ship, in this clone's own build cache: the default cache's
+# engine/current is what the working copy builds and tests with.
+export DOWNLINK_BUILD_CACHE="$WORK/build"
+say "preparing torlink $VER (pinned: $PIN)"
+scripts/bump-engine.sh "$VER" >"$TMP/bump.log" 2>&1 || {
+  tail -20 "$TMP/bump.log"
+  grep -q "no longer apply" "$TMP/bump.log" && notice rebase "$REBASE" 1
+  fail "could not pin torlink $VER"
+}
+scripts/torlink-src.sh test >"$TMP/src.log" 2>&1 || {
+  tail -30 "$TMP/src.log"
+  notice torlink-tests "torlink $VER takes the patch but torlink's own tests fail." 1
+}
+ARCHS="$(uname -m)" scripts/make-engine.sh >"$TMP/engine.log" 2>&1 || {
+  tail -30 "$TMP/engine.log"
+  fail "could not build the torlink $VER engine"
+}
+tests_pass || notice app-tests "torlink $VER takes the patch but Downlink's tests fail." 1
+say "next: scripts/bump-engine.sh $VER in the working copy, bump APP_VERSION, scripts/make-release.sh"
+notice ready "torlink $VER is ready for a Downlink release. The patch applies and all tests pass." 0

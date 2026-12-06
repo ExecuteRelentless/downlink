@@ -135,6 +135,9 @@ private struct EngineSection: View {
         if let offer = model.availableUpdate {
             return "torlink \(offer) is available. Use the button in the toolbar to update."
         }
+        if let upcoming = model.upcomingTorlnk {
+            return "torlink \(upcoming) is out. It arrives with the next Downlink update."
+        }
         return "No newer torlink was found."
     }
 }

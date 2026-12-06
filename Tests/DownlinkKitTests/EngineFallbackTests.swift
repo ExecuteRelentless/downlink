@@ -65,9 +65,10 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
     }
 
 
-    func engineFolder(_ path: String, _ version: String) throws {
+    func engineFolder(_ path: String, _ version: String, features: [String]? = nil) throws {
         try dir.file("\(path)/node_modules/torlnk/dist/cli.cjs", "")
-        try EngineManifest(torlnk: version, node: "24.22.3", npm: "11.19.1", archs: ["arm64"]).write(to: dir.path(path))
+        try EngineManifest(torlnk: version, node: "24.22.3", npm: "11.19.1", archs: ["arm64"], features: features)
+            .write(to: dir.path(path))
     }
 
     func update(_ version: String) throws { try engineFolder("state/engine-updates/\(version)", version) }
@@ -95,6 +96,20 @@ final class FakeEngine: EngineHandle, @unchecked Sendable {
 
     func finish(_ model: AppModel) async {
         await model.shutdown()
+    }
+
+    /// A patched bundle is never offered npm's torlink (it would be refused for lacking file
+    /// picking); the new version is only named as coming with the next Downlink update.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aPatchedBundleWaitsForTheNextAppUpdate(patched: Bool) async throws {
+        try engineFolder("Resources/engine", "1.12.0", features: patched ? [EngineFeature.fileSelection] : nil)
+        let (model, _) = model([:])
+        model.registryFetch = { Data(#"{"name":"torlnk","version":"1.13.0"}"#.utf8) }
+        await model.locateTools()
+        await model.checkForUpdate(force: true)
+        #expect(model.availableUpdate == (patched ? nil : SemVer(1, 13, 0)))
+        #expect(model.upcomingTorlnk == (patched ? SemVer(1, 13, 0) : nil))
+        await finish(model)
     }
 
     @Test(.timeLimit(.minutes(1)))

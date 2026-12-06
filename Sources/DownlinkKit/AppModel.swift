@@ -106,6 +106,8 @@ public final class AppModel {
 
     /// A newer torlnk on npm, offered with an Update button (never run automatically).
     public private(set) var availableUpdate: SemVer?
+    /// A newer torlink on npm that the patched bundle can't take; it comes with a Downlink update.
+    public private(set) var upcomingTorlnk: SemVer?
     public private(set) var updatePhase: UpdatePhase = .idle
     /// The engine folder running now: bundled, or an update.
     public private(set) var activeEngine: EngineCandidate?
@@ -300,8 +302,12 @@ public final class AppModel {
             }
         }
         let rejected = EngineStore(root: environment.engineUpdates).rejected()
+        let bundledFeatures = environment.bundledEngine.flatMap { EngineStore.candidate(at: $0, origin: .bundled) }?.features ?? []
         guard updatePhase == .idle else { return }
-        availableUpdate = settings.latestKnownTorlnk.flatMap { $0 > tools.torlnkVersion && rejected[$0] == nil ? $0 : nil }
+        let offer = UpdateCheck.offer(latestKnown: settings.latestKnownTorlnk, installed: tools.torlnkVersion,
+                                      rejected: Set(rejected.keys), bundledFeatures: bundledFeatures)
+        availableUpdate = if case .install(let version) = offer { version } else { nil }
+        upcomingTorlnk = if case .withNextApp(let version) = offer { version } else { nil }
     }
 
     /// The Update button: install the offered version beside the bundled engine, self-test it,

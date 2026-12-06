@@ -71,4 +71,4 @@ Closes #<issue>. Front ends built on `serve` can choose which files of a multi-f
 
 ## If it's declined
 
-Keep `engine/patches` and rebase it at each pin bump (`bump-engine.sh` stops when it no longer applies, and `upstream-watch.sh` warns daily). In-app torlink updates stay held back until then, and new torlink versions ship with Downlink releases. Publishing a fork to npm would bring in-app updates back, but the owner would then publish every release.
+Keep `engine/patches` and rebase it at each pin bump (`bump-engine.sh` stops when it no longer applies, and `upstream-watch.sh` tries it on each new torlink and notifies). In-app torlink updates are not offered until then, and new torlink versions ship with Downlink releases. Publishing a fork to npm would bring in-app updates back, but the owner would then publish every release.
