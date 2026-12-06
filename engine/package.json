@@ -3,6 +3,6 @@
   "private": true,
   "description": "The torlnk payload bundled in the Mac app. Change it with scripts/bump-engine.sh.",
   "dependencies": {
-    "torlnk": "1.11.1"
+    "torlnk": "1.12.0"
   }
 }

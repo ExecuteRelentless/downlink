@@ -19,7 +19,7 @@ struct DownlinkAPITests {
         let stranger = DownlinkAPI(endpoint: Endpoint(port: endpoint.port, token: "wrong"))
         await #expect(throws: APIError.unauthorized) { try await stranger.downloads() }
 
-        await #expect(throws: APIError.badRequest("invalid magnet or info hash")) {
+        await #expect(throws: APIError.badRequest("invalid magnet, info hash or torrent link")) {
             try await api.add(magnet: "magnet:?xt=urn:btih:nothex", seedTime: "1s")
         }
         await #expect(throws: APIError.badRequest("invalid seedTime")) {

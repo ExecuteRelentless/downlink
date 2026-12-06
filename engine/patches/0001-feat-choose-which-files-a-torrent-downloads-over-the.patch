@@ -4,31 +4,42 @@ Date: Mon, 30 Nov 2026 09:04:20 -0700
 Subject: [PATCH] feat: choose which files a torrent downloads over the serve
  API
 
+A multi-file torrent is often wanted only in part: one episode of a season,
+one disc image of a set. Without a choice the client downloads all of it and
+the user deletes the rest. This lets a serve API client pick the files up
+front (POST /add "files"), change the pick while it downloads (POST /control
+select-files) and see the files (GET /files/<id>). The pick persists with the
+item and its history entry, so a restart or re-seed keeps it.
+
+A partial torrent never emits done, so it finishes on the idle after its last
+chosen file. It is a seed from then on, but never starts with file times:
+its skipped files are missing, so the times could not stand in for a check.
+/health lists "file-selection" so a client can tell a build that has this.
 ---
  README.md                             |   2 +
  package.json                          |   1 +
- scripts/verify-file-selection.ts      | 178 +++++++++++++
- src/cli/args.ts                       |   4 +
+ scripts/verify-file-selection.ts      | 180 ++++++++++++
+ src/cli/help.ts                       |   7 +-
  src/daemon/runtime.ts                 |   3 +
  src/daemon/serve.test.ts              |  82 ++++++
  src/daemon/serve.ts                   |  71 ++++-
- src/download/engine.selection.test.ts | 363 ++++++++++++++++++++++++++
- src/download/engine.ts                | 136 +++++++++-
+ src/download/engine.selection.test.ts | 404 ++++++++++++++++++++++++++
+ src/download/engine.ts                | 137 ++++++++-
  src/download/history.ts               |   3 +
- src/download/queue.selection.test.ts  | 176 +++++++++++++
- src/download/queue.ts                 |  54 +++-
+ src/download/queue.selection.test.ts  | 176 +++++++++++
+ src/download/queue.ts                 |  56 +++-
  src/download/types.ts                 |   2 +
  src/webtorrent.d.ts                   |   7 +
- 14 files changed, 1069 insertions(+), 13 deletions(-)
+ 14 files changed, 1117 insertions(+), 14 deletions(-)
  create mode 100644 scripts/verify-file-selection.ts
  create mode 100644 src/download/engine.selection.test.ts
  create mode 100644 src/download/queue.selection.test.ts
 
 diff --git a/README.md b/README.md
-index c13ed64..966b135 100644
+index bfb616b..0fdc398 100644
 --- a/README.md
 +++ b/README.md
-@@ -84,6 +84,8 @@ Either can carry a `seedTime` for that one torrent, in the same grammar as `--se
+@@ -88,6 +88,8 @@ Either can carry a `seedTime` for that one torrent, in the same grammar as `--se
  
      POST /control {"id":"<info hash>","action":"seed-time","seedTime":"30d"}
  
@@ -38,7 +49,7 @@ index c13ed64..966b135 100644
  
  If torrents should only ever leave through one interface, name it:
 diff --git a/package.json b/package.json
-index db57332..92f53a8 100644
+index c9c088c..7bd45eb 100644
 --- a/package.json
 +++ b/package.json
 @@ -22,6 +22,7 @@
@@ -51,10 +62,10 @@ index db57332..92f53a8 100644
      "prepublishOnly": "npm run build"
 diff --git a/scripts/verify-file-selection.ts b/scripts/verify-file-selection.ts
 new file mode 100644
-index 0000000..0a05b96
+index 0000000..57d7a55
 --- /dev/null
 +++ b/scripts/verify-file-selection.ts
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,180 @@
 +/**
 + * Proves a partial file selection really completes against a real webtorrent
 + * peer, leaves the skipped file incomplete, survives a restart, and can be
@@ -159,6 +170,8 @@ index 0000000..0a05b96
 +      dir,
 +      { onMetadata: (m) => (meta = m), onDone: () => resolve(), onError: (m) => log(`onError: ${m}`) },
 +      [],
++      undefined,
++      undefined,
 +      CHOSEN,
 +    );
 +  });
@@ -191,7 +204,7 @@ index 0000000..0a05b96
 +  await fs.writeFile(torrentPath, meta?.torrentFile ?? new Uint8Array());
 +  engine = new TorrentEngine({ interface: IFACE });
 +  await waitFor<void>("the restored selection to verify", (resolve) => {
-+    engine.add(seeded.infoHash, torrentPath, dir, { onDone: () => resolve() }, [], CHOSEN);
++    engine.add(seeded.infoHash, torrentPath, dir, { onDone: () => resolve() }, [], undefined, undefined, CHOSEN);
 +  });
 +  // A .torrent carries no x.pe, so the seeder dials the engine instead, and
 +  // keeps dialling: with discovery off a dropped wire is never found again.
@@ -233,47 +246,53 @@ index 0000000..0a05b96
 +  log(`harness error: ${e instanceof Error ? e.stack : String(e)}`);
 +  process.exit(1);
 +});
-diff --git a/src/cli/args.ts b/src/cli/args.ts
-index 2c10ded..f955297 100644
---- a/src/cli/args.ts
-+++ b/src/cli/args.ts
-@@ -359,6 +359,10 @@ serve mode (no TUI): a small HTTP API for handing torlink a magnet.
-        ... "seedTime":"30d"      optional: this torrent's own seed limit
-                                 (0 = never stop); overrides --seed-time
-   POST /add {"torrent":"<b64>"} queue an uploaded .torrent (base64 or data: URI)
-+       ... "files":[0,2]         optional: download only these files (by index)
-+  GET  /files/<id>             a torrent's files: index, path, length, progress
-+  POST /control {"id":"...","action":"select-files","files":[0,2]}
-+                               change an unfinished download's files (null = all)
-   POST /control {"id":"...","action":"seed-time","seedTime":"30d"}
-                                change a torrent's seed limit ("" = inherit);
-                                other actions: pause, resume, start-seed,
+diff --git a/src/cli/help.ts b/src/cli/help.ts
+index 54ae939..fb1d371 100644
+--- a/src/cli/help.ts
++++ b/src/cli/help.ts
+@@ -120,10 +120,15 @@ api
+                            {"link":"..."}       the "link" a search row printed
+                            "seedTime":"30d"     optional, that torrent's own
+                                                 seed limit (0 = never stop)
++                           "files":[0,2]        optional, download only these
++                                                files (by index)
+   POST /control            {"id":"...","action":"pause"}
+                            actions: pause, resume, start-seed, stop-seed,
+-                           remove, delete, seed-time
++                           remove, delete, seed-time, select-files
+                            seed-time takes "seedTime":"30d" ("" = inherit)
++                           select-files takes "files":[0,2] (null = all),
++                           unfinished downloads only
++  GET  /files/<id>         a torrent's files: index, path, length, progress
+   GET  /downloads          active downloads and seeds
+   GET  /health             liveness (no auth)
+   GET  /network            address, online, listen port, incoming peers
 diff --git a/src/daemon/runtime.ts b/src/daemon/runtime.ts
-index c90e91e..1dbce0a 100644
+index 38dc0a3..24439ec 100644
 --- a/src/daemon/runtime.ts
 +++ b/src/daemon/runtime.ts
-@@ -64,6 +64,8 @@ export interface AddInputOptions {
-   // Per-torrent seed limit (ms after completion; 0 = never stop). Unset
-   // inherits the daemon-wide --seed-time.
-   seedTimeMs?: number;
+@@ -82,6 +82,8 @@ export interface AddInputOptions {
+   // The info hash the caller says a link leads to. A link that answers with
+   // some other torrent is refused, as in the TUI (ui/links.ts).
+   expect?: string;
 +  // File indices to download; unset downloads every file.
 +  selectedFiles?: number[];
  }
  
  export async function addInput(
-@@ -88,6 +90,7 @@ export async function addInput(
-       name: parsed.name,
-       magnet: parsed.magnet,
+@@ -112,6 +114,7 @@ export async function addInput(
+     {
+       ...(await keepTorrent(parsed)),
        ...(options.seedTimeMs !== undefined ? { seedTimeMs: options.seedTimeMs } : {}),
 +      ...(options.selectedFiles !== undefined ? { selectedFiles: options.selectedFiles } : {}),
      },
      runtime.downloadDir,
    );
 diff --git a/src/daemon/serve.test.ts b/src/daemon/serve.test.ts
-index 85c416f..5ce69dc 100644
+index 607a078..da63894 100644
 --- a/src/daemon/serve.test.ts
 +++ b/src/daemon/serve.test.ts
-@@ -235,6 +235,88 @@ describe("handleApi", () => {
+@@ -292,6 +292,88 @@ describe("handleApi", () => {
      expect((await handleApi(runtime, "tok", "POST", "/network", undefined, "{}")).status).toBe(401);
    });
  
@@ -363,10 +382,10 @@ index 85c416f..5ce69dc 100644
      const pause = vi.fn();
      runtime.queue = { has: (id: string) => id === HASH, pause } as unknown as Runtime["queue"];
 diff --git a/src/daemon/serve.ts b/src/daemon/serve.ts
-index 3178cf8..6195d64 100644
+index e929cc0..356d7c5 100644
 --- a/src/daemon/serve.ts
 +++ b/src/daemon/serve.ts
-@@ -21,6 +21,10 @@ export { isAuthorized } from "./auth";
+@@ -22,6 +22,10 @@ export { isAuthorized } from "./auth";
  
  export const DEFAULT_API_PORT = 9161;
  
@@ -377,7 +396,7 @@ index 3178cf8..6195d64 100644
  // A magnet is tiny, but /add also takes an uploaded .torrent, and that is one
  // 20-byte hash per piece: a large multi-file release runs to a few hundred KB
  // before base64 adds a third on top. The old 64KB cap fit every magnet and
-@@ -127,6 +131,27 @@ function seedTimeField(value: unknown): number | null | undefined {
+@@ -151,6 +155,27 @@ function seedTimeField(value: unknown): number | null | undefined {
    return null;
  }
  
@@ -405,7 +424,7 @@ index 3178cf8..6195d64 100644
  // Control actions the headless API accepts (POST /control). A seedbox web app
  // drives per-torrent buttons through these instead of the interactive keymap.
  export const CONTROL_ACTIONS = [
-@@ -137,6 +162,7 @@ export const CONTROL_ACTIONS = [
+@@ -161,6 +186,7 @@ export const CONTROL_ACTIONS = [
    "remove", // forget the torrent, keep files on disk
    "delete", // forget the torrent AND delete its files
    "seed-time", // set this torrent's own seed limit ({ seedTime }); "" clears it
@@ -413,7 +432,7 @@ index 3178cf8..6195d64 100644
  ] as const;
  export type ControlAction = (typeof CONTROL_ACTIONS)[number];
  
-@@ -147,6 +173,9 @@ export interface ControlRequest {
+@@ -171,6 +197,9 @@ export interface ControlRequest {
    // Parsed `seedTime` for the seed-time action: ms, undefined when absent or
    // blank (clear the override), null when present but unusable.
    seedTimeMs?: number | null;
@@ -423,7 +442,7 @@ index 3178cf8..6195d64 100644
  }
  
  // Parse a control request body: JSON { id, action, deleteFiles?, seedTime? }.
-@@ -164,10 +193,23 @@ export function parseControl(bodyText: string): ControlRequest | null {
+@@ -188,10 +217,23 @@ export function parseControl(bodyText: string): ControlRequest | null {
    const id = typeof obj.id === "string" ? obj.id.trim() : "";
    const action = typeof obj.action === "string" ? obj.action.trim() : "";
    if (!id || !action) return null;
@@ -449,7 +468,7 @@ index 3178cf8..6195d64 100644
  
  // Apply a parsed control request to the queue. Pure over the runtime so it's
  // unit-testable with a fake queue.
-@@ -205,6 +247,14 @@ export async function applyControl(
+@@ -229,6 +271,14 @@ export async function applyControl(
        if (seedTimeMs === null) return "invalid-seed-time";
        return q.setSeedTime(id, seedTimeMs) ? "ok" : "not-found";
      }
@@ -464,7 +483,7 @@ index 3178cf8..6195d64 100644
      default:
        return "unknown-action";
    }
-@@ -281,7 +331,7 @@ export async function handleApi(
+@@ -308,7 +358,7 @@ export async function handleApi(
    bodyText: string,
  ): Promise<ApiResponse> {
    if (method === "GET" && urlPath === "/health") {
@@ -473,7 +492,7 @@ index 3178cf8..6195d64 100644
    }
    if (!isAuthorized(token, authHeader)) {
      return { status: 401, body: { error: "unauthorized" } };
-@@ -289,6 +339,12 @@ export async function handleApi(
+@@ -316,6 +366,12 @@ export async function handleApi(
    if (method === "GET" && (urlPath === "/downloads" || urlPath === "/status")) {
      return { status: 200, body: statusPayload(runtime) };
    }
@@ -486,7 +505,7 @@ index 3178cf8..6195d64 100644
    if (method === "GET" && urlPath === "/network") {
      return { status: 200, body: { ...runtime.queue.networkStatus() } };
    }
-@@ -310,7 +366,12 @@ export async function handleApi(
+@@ -337,7 +393,12 @@ export async function handleApi(
      // instead of waiting on a swarm to serve metadata back.
      const seedTimeMs = extractSeedTime(bodyText);
      if (seedTimeMs === null) return { status: 400, body: { error: "invalid seedTime" } };
@@ -500,7 +519,7 @@ index 3178cf8..6195d64 100644
      const bytes = extractTorrentBytes(bodyText);
      if (bytes) {
        const parsed = await magnetFromTorrentBytes(bytes);
-@@ -333,6 +394,8 @@ export async function handleApi(
+@@ -367,6 +428,8 @@ export async function handleApi(
        return { status: 400, body: { error: `unknown action: ${req.action}` } };
      }
      if (outcome === "invalid-seed-time") return { status: 400, body: { error: "invalid seedTime" } };
@@ -511,10 +530,10 @@ index 3178cf8..6195d64 100644
    }
 diff --git a/src/download/engine.selection.test.ts b/src/download/engine.selection.test.ts
 new file mode 100644
-index 0000000..4cbe8e6
+index 0000000..a002fad
 --- /dev/null
 +++ b/src/download/engine.selection.test.ts
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,404 @@
 +import { EventEmitter } from "node:events";
 +import { describe, it, expect, vi, afterEach } from "vitest";
 +
@@ -594,7 +613,7 @@ index 0000000..4cbe8e6
 +async function engineWith(selected?: number[], handlers: Record<string, unknown> = {}) {
 +  const { TorrentEngine } = await import("./engine");
 +  const engine = new TorrentEngine();
-+  engine.add("id", MAGNET, "/downloads", handlers, undefined, selected);
++  engine.add("id", MAGNET, "/downloads", handlers, undefined, undefined, undefined, selected);
 +  return { engine, torrent: added.at(-1)!.torrent };
 +}
 +
@@ -805,7 +824,7 @@ index 0000000..4cbe8e6
 +    const { TorrentEngine } = await import("./engine");
 +    const engine = new TorrentEngine();
 +    expect(engine.select("nope", [1])).toBe(false);
-+    engine.add("id", MAGNET, "/downloads", {}, undefined, [0]);
++    engine.add("id", MAGNET, "/downloads", {}, undefined, undefined, undefined, [0]);
 +    expect(engine.select("id", [1])).toBe(true);
 +    engine.reconfigure({ peerPort: 51413 });
 +    // The rebuild waits for the old client to let go of its sockets.
@@ -878,8 +897,49 @@ index 0000000..4cbe8e6
 +    engine.destroy();
 +  });
 +});
++
++describe("TorrentEngine file selection with seed times", () => {
++  it("never lets a partial seed skip its check", async () => {
++    const { TorrentEngine } = await import("./engine");
++    const engine = new TorrentEngine();
++    engine.add("part", "/meta/part.torrent", "/downloads", {}, [], false, [1, 2, 3], [0]);
++    engine.add("whole", "/meta/whole.torrent", "/downloads", {}, [], false, [1, 2, 3]);
++    for (const tick of [0, 1]) {
++      added.at(-1)?.torrent.emit("ready");
++      await new Promise((r) => setTimeout(r, tick));
++    }
++    const part = added.find((a) => a.source === "/meta/part.torrent");
++    const whole = added.find((a) => a.source === "/meta/whole.torrent");
++    expect(part?.opts.fileModtimes).toBeUndefined();
++    expect(part?.opts.deselect).toBe(true);
++    expect(whole?.opts.fileModtimes).toEqual([1, 2, 3]);
++  });
++
++  // Like a full finish, a partial one is a seed from then on: after a rebuild
++  // it waits for its turn to be checked instead of checking beside another.
++  it("checks a partial torrent in turn once it has finished", async () => {
++    const { TorrentEngine } = await import("./engine");
++    const engine = new TorrentEngine();
++    engine.add("full", "/meta/full.torrent", "/downloads", {}, [], false, []);
++    engine.add("part", "/meta/part.torrent", "/downloads", {}, [], false, undefined, [0]);
++    added[0]!.torrent.emit("ready");
++    const part = added.find((a) => a.source === "/meta/part.torrent")!.torrent;
++    part.giveMetadata([10, 20]);
++    part.ready = true;
++    part.files[0]!.done = true;
++    part.emit("idle");
++    added.length = 0;
++    engine.reconfigure({ peerPort: 51413 });
++    await new Promise((r) => setTimeout(r, 0));
++    // Only the first seed is attached; the partial one waits for its ready.
++    expect(added.map((a) => a.source)).toEqual(["/meta/full.torrent"]);
++    added[0]!.torrent.emit("ready");
++    expect(added.map((a) => a.source)).toEqual(["/meta/full.torrent", "/meta/part.torrent"]);
++    engine.destroy();
++  });
++});
 diff --git a/src/download/engine.ts b/src/download/engine.ts
-index 11d1b37..b1d6fb1 100644
+index 7beaa10..623eac7 100644
 --- a/src/download/engine.ts
 +++ b/src/download/engine.ts
 @@ -1,4 +1,4 @@
@@ -888,7 +948,7 @@ index 11d1b37..b1d6fb1 100644
  import {
    clearBindAddress,
    interfaceNames,
-@@ -27,14 +27,27 @@ export interface TorrentProgress {
+@@ -28,8 +28,12 @@ export interface TorrentProgress {
  
  export interface TorrentMeta {
    name: string;
@@ -901,7 +961,8 @@ index 11d1b37..b1d6fb1 100644
    // The .torrent metadata (piece hashes), available once metadata arrives. We
    // persist it so a later re-seed can verify the on-disk file without having to
    // re-fetch metadata from the swarm (which a bare magnet would require).
-   torrentFile?: Uint8Array;
+@@ -38,6 +42,15 @@ export interface TorrentMeta {
+   private?: boolean;
  }
  
 +// One file of a torrent with metadata, for GET /files.
@@ -916,17 +977,17 @@ index 11d1b37..b1d6fb1 100644
  export interface AddHandlers {
    onMetadata?: (meta: TorrentMeta) => void;
    // webtorrent has checked any pieces already on disk against their hashes and
-@@ -71,6 +84,9 @@ interface Registration {
-   dir: string;
-   handlers: AddHandlers;
-   announce?: string[];
+@@ -85,6 +98,9 @@ interface Registration {
+   // from its add, a download from its finish. Holds when its files were last
+   // modified as of the last check it passed; empty when that is not known.
+   whole?: number[];
 +  // File indices to download; undefined means every file. Kept here so a
 +  // network rebuild attaches with the latest choice.
 +  selected?: number[];
  }
  
  // How long a torn-down client gets to release its sockets before the next one
-@@ -103,9 +119,28 @@ export function applyNetworkPatch(current: NetworkOptions, patch: NetworkPatch):
+@@ -192,9 +208,28 @@ export function applyNetworkPatch(current: NetworkOptions, patch: NetworkPatch):
    return next;
  }
  
@@ -955,41 +1016,41 @@ index 11d1b37..b1d6fb1 100644
    // Everything add()ed and not yet remove()d, live torrent or not. While the
    // bound interface is down nothing is attached; when it is back, all of this
    // is, with the handlers it was added with.
-@@ -344,12 +379,14 @@ export class TorrentEngine {
-     dir: string,
-     handlers: AddHandlers,
+@@ -470,6 +505,7 @@ export class TorrentEngine {
      announce?: string[],
+     isPrivate?: boolean,
+     whole?: number[],
 +    selected?: number[],
    ): void {
      const reg: Registration = {
        source,
-       dir,
+@@ -477,7 +513,9 @@ export class TorrentEngine {
        handlers,
        ...(announce && announce.length > 0 ? { announce } : {}),
+       ...(isPrivate ? { private: true } : {}),
+-      ...(whole ? { whole: allTimes(whole) ? whole : [] } : {}),
++      // A partial torrent is always checked: its missing files make any times meaningless.
++      ...(whole ? { whole: allTimes(whole) && !selected ? whole : [] } : {}),
 +      ...(selected ? { selected: normalized(selected) } : {}),
      };
      this.registry.set(id, reg);
      if (!this.online || this.rebuilding) return;
-@@ -379,8 +416,16 @@ export class TorrentEngine {
-       // not construct is an error on this torrent, never an uncaught exception.
-       const client = this.ensureClient();
-       const source = typeof reg.source === "function" ? reg.source() : reg.source;
--      const opts = reg.announce ? { path: reg.dir, announce: reg.announce } : { path: reg.dir };
-+      // Only a chosen torrent starts deselected: without the option webtorrent
-+      // selects everything and its startup check re-selects every missing
-+      // piece. Leaving it off otherwise keeps BEP 53 so= magnets working.
-+      const opts = {
-+        path: reg.dir,
-+        ...(reg.announce ? { announce: reg.announce } : {}),
+@@ -525,8 +563,13 @@ export class TorrentEngine {
+         ...(reg.announce ? { announce: reg.announce } : {}),
+         ...(reg.private ? { private: true } : {}),
+         ...(reg.whole?.length ? { fileModtimes: reg.whole } : {}),
++        // Only a chosen torrent starts deselected: without the option webtorrent
++        // selects everything and its startup check re-selects every missing
++        // piece. Leaving it off otherwise keeps BEP 53 so= magnets working.
 +        ...(reg.selected ? { deselect: true } : {}),
-+      };
+       };
        torrent = client.add(source, opts);
 +      if (reg.selected) this.deselected.add(torrent);
      } catch (e) {
        this.registry.delete(id);
        reg.handlers.onError?.(message(e));
-@@ -389,14 +434,37 @@ export class TorrentEngine {
-     this.torrents.set(id, torrent);
+@@ -541,15 +584,41 @@ export class TorrentEngine {
+     else this.checked(id);
  
      const handlers = reg.handlers;
 +    // A partial torrent never emits done; it finishes once, on the idle that
@@ -1015,6 +1076,7 @@ index 11d1b37..b1d6fb1 100644
          files: torrent.files?.length ?? 0,
 +        ...(reg.selected ? { selected: [...reg.selected] } : {}),
          torrentFile: torrent.torrentFile,
+         ...(torrent.private ? { private: true } : {}),
        });
      });
 +    torrent.on("idle", () => {
@@ -1023,11 +1085,14 @@ index 11d1b37..b1d6fb1 100644
 +      if (!chosen.every((i) => torrent.files[i]?.done)) return;
 +      finished = true;
 +      handlers.onDone?.();
++      // A seed from here on, as in the done handler; never with file times,
++      // since the files it skipped are missing.
++      reg.whole ??= [];
 +    });
      torrent.on("ready", () => {
        handlers.onReady?.();
-     });
-@@ -458,9 +526,58 @@ export class TorrentEngine {
+       if (this.torrents.get(id) === torrent) this.checked(id);
+@@ -631,9 +700,58 @@ export class TorrentEngine {
    }
  
    // A torrent's file paths relative to its download dir, top-level folder
@@ -1088,7 +1153,7 @@ index 11d1b37..b1d6fb1 100644
    }
  
    stats(id: string): TorrentProgress | null {
-@@ -487,6 +604,15 @@ export class TorrentEngine {
+@@ -660,6 +778,15 @@ export class TorrentEngine {
        peers = t.numPeers || 0;
        timeRemaining = typeof t.timeRemaining === "number" && !isNaN(t.timeRemaining) ? t.timeRemaining : Infinity;
        name = t.name || "";
@@ -1105,13 +1170,13 @@ index 11d1b37..b1d6fb1 100644
        // Every stat is read inside this try on purpose: webtorrent getters can
        // throw before metadata parses and on a torrent in an error state, and
 diff --git a/src/download/history.ts b/src/download/history.ts
-index 1f0cb8c..452be5a 100644
+index d4a4e71..6d890b9 100644
 --- a/src/download/history.ts
 +++ b/src/download/history.ts
-@@ -18,6 +18,9 @@ export interface HistoryItem {
-   // API. Overrides the daemon-wide --seed-time; 0 means never stop seeding
-   // this one. Absent = inherit whatever the daemon was started with.
-   seedTimeMs?: number;
+@@ -23,6 +23,9 @@ export interface HistoryItem {
+   // When each file was last modified, as of the last check that found the
+   // torrent whole. A start that finds them unchanged skips that check.
+   mtimes?: number[];
 +  // The files that were downloaded, when not all of them; a re-seed verifies
 +  // and serves only these.
 +  selectedFiles?: number[];
@@ -1120,7 +1185,7 @@ index 1f0cb8c..452be5a 100644
  const write = serializeWrites();
 diff --git a/src/download/queue.selection.test.ts b/src/download/queue.selection.test.ts
 new file mode 100644
-index 0000000..409fd13
+index 0000000..692c92a
 --- /dev/null
 +++ b/src/download/queue.selection.test.ts
 @@ -0,0 +1,176 @@
@@ -1137,7 +1202,7 @@ index 0000000..409fd13
 +vi.mock("./engine", () => ({
 +  message: (e: unknown) => String(e),
 +  TorrentEngine: class {
-+    add(id: string, _s: unknown, _d: string, handlers: AddHandlers, _a?: string[], selected?: number[]): void {
++    add(id: string, _s: unknown, _d: string, handlers: AddHandlers, _a?: string[], _p?: boolean, _w?: number[], selected?: number[]): void {
 +      added.push({ id, handlers, ...(selected ? { selected } : {}) });
 +    }
 +    select(id: string, selected?: number[]): boolean {
@@ -1301,7 +1366,7 @@ index 0000000..409fd13
 +  });
 +});
 diff --git a/src/download/queue.ts b/src/download/queue.ts
-index bad7cdd..e1681e6 100644
+index f03d6e7..918c360 100644
 --- a/src/download/queue.ts
 +++ b/src/download/queue.ts
 @@ -1,5 +1,12 @@
@@ -1318,10 +1383,10 @@ index bad7cdd..e1681e6 100644
  import type { NetworkStatus } from "./network";
  import {
    saveQueue,
-@@ -68,8 +75,12 @@ export interface AddInput {
-   // Stop seeding this long (ms) after it finishes; 0 = never. Undefined leaves
-   // the daemon-wide --seed-time in charge.
+@@ -70,8 +77,12 @@ export interface AddInput {
    seedTimeMs?: number;
+   // The .torrent this came from marks it private (see QueueItem.private).
+   private?: boolean;
 +  // File indices to download; undefined means every file.
 +  selectedFiles?: number[];
  }
@@ -1331,32 +1396,33 @@ index bad7cdd..e1681e6 100644
  export interface RestoreOptions {
    // Safe mode: the previous boot died while restoring (see bootguard.ts), so
    // bring every item back paused and start no engines. The list stays intact
-@@ -184,6 +195,7 @@ export class DownloadQueue extends EventEmitter {
-           error: undefined,
+@@ -193,6 +204,7 @@ export class DownloadQueue extends EventEmitter {
            speed: 0,
            ...(input.seedTimeMs !== undefined ? { seedTimeMs: input.seedTimeMs } : {}),
+           ...(isPrivate ? { private: true } : {}),
 +          ...(input.selectedFiles !== undefined ? { selectedFiles: [...input.selectedFiles] } : {}),
            ...(existing.dir === dir
              ? {}
              : { progress: 0, downloadedBytes: 0, eta: undefined }),
-@@ -202,6 +214,7 @@ export class DownloadQueue extends EventEmitter {
-           peers: 0,
+@@ -212,6 +224,7 @@ export class DownloadQueue extends EventEmitter {
            addedAt: Date.now(),
            ...(input.seedTimeMs !== undefined ? { seedTimeMs: input.seedTimeMs } : {}),
+           ...(isPrivate ? { private: true } : {}),
 +          ...(input.selectedFiles !== undefined ? { selectedFiles: [...input.selectedFiles] } : {}),
          };
      // Respect the concurrent-download cap: start now if a slot is free, else
      // hold the torrent as "queued" until one frees (see promote()).
-@@ -235,7 +248,7 @@ export class DownloadQueue extends EventEmitter {
-       // shipped with, so passing them explicitly is what keeps that merge from
-       // being undone on resume. webtorrent dedupes announce internally.
-       const announce = [...(trackersOf(item.magnet) ?? []), ...this.trackers];
--      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce);
-+      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce, item.selectedFiles);
+@@ -250,7 +263,8 @@ export class DownloadQueue extends EventEmitter {
+       // trackers its own file or magnet names and nowhere else, so neither the
+       // trackers merged in from other sources nor the user's own are added.
+       const announce = item.private ? [] : [...(trackersOf(item.magnet) ?? []), ...this.trackers];
+-      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce, item.private);
++      this.engine.add(item.id, source, item.dir, this.engineHandlers(item.id), announce, item.private, undefined,
++        item.selectedFiles);
      } catch (e) {
        // engine.add routes webtorrent's own synchronous failures through
        // onError, so the only throw that reaches here is the client failing to
-@@ -289,8 +302,13 @@ export class DownloadQueue extends EventEmitter {
+@@ -305,8 +319,13 @@ export class DownloadQueue extends EventEmitter {
          const it = this.items.get(id);
          if (!it) return; // the rest only matters while still downloading
          if (meta.name) it.name = meta.name;
@@ -1371,7 +1437,7 @@ index bad7cdd..e1681e6 100644
          this.changed();
          void this.persist();
        },
-@@ -488,6 +506,33 @@ export class DownloadQueue extends EventEmitter {
+@@ -521,6 +540,33 @@ export class DownloadQueue extends EventEmitter {
      else if (it.status === "paused") this.resume(id);
    }
  
@@ -1405,36 +1471,37 @@ index bad7cdd..e1681e6 100644
    exportTorrentFile(id: string): Promise<string | null> {
      const it = this.items.get(id) ?? this.seeds.get(id) ?? this.history.find((h) => h.id === id);
      if (!it) return Promise.resolve(null);
-@@ -663,7 +708,7 @@ export class DownloadQueue extends EventEmitter {
-     // file immediately, no swarm needed); fall back to the magnet otherwise.
-     const source = (): string => (torrentMetaExists(h.id) ? torrentMetaPath(h.id) : h.magnet);
-     try {
--      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), this.trackers);
-+      this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), this.trackers, h.selectedFiles);
-     } catch {
-       // Same narrow case as startEngine: only a client that won't construct
-       // lands here. Leave the seed paused so it stays visible and resumable.
-@@ -817,6 +862,7 @@ export class DownloadQueue extends EventEmitter {
-       dir: it.dir,
+@@ -715,7 +761,8 @@ export class DownloadQueue extends EventEmitter {
+     const announce = h.private ? [] : this.trackers;
+     // Its files' times from the last check it passed, if any, mark it a seed:
+     // checked in turn, and not at all while those times still hold.
+-    this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private, h.mtimes ?? []);
++    this.engine.add(h.id, source, h.dir, this.engineHandlers(h.id), announce, h.private, h.mtimes ?? [],
++      h.selectedFiles);
+   }
+ 
+   // A magnet says nothing about being private; its metadata does, and by then
+@@ -896,6 +943,7 @@ export class DownloadQueue extends EventEmitter {
        completedAt: Date.now(),
        ...(it.seedTimeMs !== undefined ? { seedTimeMs: it.seedTimeMs } : {}),
+       ...(it.private ? { private: true } : {}),
 +      ...(it.selectedFiles !== undefined ? { selectedFiles: it.selectedFiles } : {}),
      };
      this.history = [rec, ...this.history.filter((h) => h.id !== it.id)].slice(0, HISTORY_MAX);
      void saveHistory(this.history).catch(() => {});
 diff --git a/src/download/types.ts b/src/download/types.ts
-index fc87329..c4ebcf1 100644
+index 7c5043f..52ce1d3 100644
 --- a/src/download/types.ts
 +++ b/src/download/types.ts
-@@ -38,4 +38,6 @@ export interface QueueItem {
-   addedAt: number;
-   // Carried from add() into the history entry on completion (see HistoryItem).
-   seedTimeMs?: number;
+@@ -48,4 +48,6 @@ export interface QueueItem {
+   // What its tracker said when it last turned an announce down, gone once one
+   // is accepted. Private torrents only, and never carried across a start.
+   trackerError?: string;
 +  // File indices to download; absent means every file, empty means none yet.
 +  selectedFiles?: number[];
  }
 diff --git a/src/webtorrent.d.ts b/src/webtorrent.d.ts
-index e07af76..1f0b473 100644
+index c647c75..10fc21c 100644
 --- a/src/webtorrent.d.ts
 +++ b/src/webtorrent.d.ts
 @@ -5,6 +5,11 @@ declare module "webtorrent" {
@@ -1449,10 +1516,10 @@ index e07af76..1f0b473 100644
    }
  
    interface Wire {
-@@ -40,6 +45,8 @@ declare module "webtorrent" {
-   interface TorrentOptions {
-     path?: string;
-     announce?: string[];
+@@ -61,6 +66,8 @@ declare module "webtorrent" {
+     // What getFileModtimes gave when the torrent was last whole. While every
+     // file still matches, the data on disk is taken as it is, not hashed.
+     fileModtimes?: number[];
 +    // Start with no pieces selected; files are then picked with file.select().
 +    deselect?: boolean;
    }
