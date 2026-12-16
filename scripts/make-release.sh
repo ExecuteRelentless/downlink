@@ -70,6 +70,15 @@ for arch in $(lipo -archs "$app/Contents/Helpers/node"); do
   case "$got" in *"$want"*) echo "make-release: $arch: $got" >&2 ;; *) echo "make-release: $arch --version gave '$got'" >&2; exit 1 ;; esac
 done
 
+# Bundled music helpers (yt-dlp and LGPL ffmpeg) answer on every slice this Mac can run.
+for arch in $(lipo -archs "$app/Contents/Helpers/ffmpeg"); do
+  if [ "$arch" = x86_64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+    continue
+  fi
+  arch "-$arch" "$app/Contents/Helpers/ffmpeg" -version >/dev/null 2>&1 || { echo "make-release: ffmpeg $arch failed" >&2; exit 1; }
+  arch "-$arch" "$app/Contents/Helpers/yt-dlp" --version >/dev/null 2>&1 || { echo "make-release: yt-dlp $arch failed" >&2; exit 1; }
+done
+
 suffix=""
 [ "$archs" = "arm64" ] && suffix="-arm64"
 name="Downlink-$APP_VERSION$suffix"

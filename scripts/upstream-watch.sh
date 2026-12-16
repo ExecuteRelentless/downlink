@@ -103,6 +103,61 @@ for PATCH in "$WORK/repo"/engine/patches/*.patch; do
 done
 say "engine/patches apply to torlink v$VER ($TAG_COMMIT)"
 
+# yt-dlp check: runs whenever engine/versions.env pins YTDLP_VERSION.
+ytdlp_notice() {
+  local key
+  key="$YTDLP_LATEST $1 $(git -C "$WORK/repo" rev-parse --short HEAD)"
+  say "$2"
+  if [ "$(cat "$WORK/last-ytdlp-notice" 2>/dev/null)" = "$key" ]; then
+    say "(yt-dlp notified already)"
+  else
+    osascript -e "display notification \"$2\" with title \"Downlink yt-dlp check\"" >/dev/null 2>&1 || true
+    echo "$key" >"$WORK/last-ytdlp-notice"
+  fi
+  return "$3"
+}
+
+check_ytdlp() {
+  local ytdlp_pin ytdlp_json ytdlp_newest ytdlp_url sums_url want_sha
+  ytdlp_pin="$(sed -n 's/^YTDLP_VERSION=//p' "$WORK/repo/engine/versions.env")"
+  [ -n "$ytdlp_pin" ] || return 0
+  ytdlp_json="$(curl -fsSL "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" 2>/dev/null)" || {
+    say "yt-dlp check skipped: could not query GitHub releases"
+    return 0
+  }
+  YTDLP_LATEST="$(printf '%s' "$ytdlp_json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+  [ -n "$YTDLP_LATEST" ] || { say "yt-dlp check skipped: missing tag_name"; return 0; }
+  ytdlp_newest="$(printf '%s\n%s\n' "$ytdlp_pin" "$YTDLP_LATEST" | sort -V | tail -1)"
+  if [ "$YTDLP_LATEST" = "$ytdlp_pin" ] || [ "$ytdlp_newest" != "$YTDLP_LATEST" ]; then
+    say "yt-dlp pin is current ($ytdlp_pin)"
+    return 0
+  fi
+  say "checking newer yt-dlp $YTDLP_LATEST (pinned: $ytdlp_pin)"
+  mkdir -p "$TMP/ytdlp"
+  ytdlp_url="https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_LATEST/yt-dlp_macos"
+  sums_url="https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_LATEST/SHA2-256SUMS"
+  curl -fsSL -o "$TMP/ytdlp/SHA2-256SUMS" "$sums_url" || { ytdlp_notice fail "yt-dlp $YTDLP_LATEST checksums could not be downloaded." 1; return $?; }
+  curl -fsSL -o "$TMP/ytdlp/yt-dlp_macos" "$ytdlp_url" || { ytdlp_notice fail "yt-dlp $YTDLP_LATEST binary could not be downloaded." 1; return $?; }
+  want_sha="$(awk '/[[:space:]]yt-dlp_macos$/ { print $1; exit }' "$TMP/ytdlp/SHA2-256SUMS")"
+  [ -n "$want_sha" ] || { ytdlp_notice fail "yt-dlp $YTDLP_LATEST SHA2-256SUMS missing yt-dlp_macos." 1; return $?; }
+  "$WORK/repo/scripts/verify-sha256.sh" "$TMP/ytdlp/yt-dlp_macos" "$want_sha" || {
+    ytdlp_notice fail "yt-dlp $YTDLP_LATEST failed SHA-256 verification." 1
+    return $?
+  }
+  chmod +x "$TMP/ytdlp/yt-dlp_macos"
+  "$TMP/ytdlp/yt-dlp_macos" --version >/dev/null 2>&1 || {
+    ytdlp_notice fail "yt-dlp $YTDLP_LATEST --version failed." 1
+    return $?
+  }
+  tests_pass DOWNLINK_YTDLP="$TMP/ytdlp/yt-dlp_macos" || {
+    ytdlp_notice fail "yt-dlp $YTDLP_LATEST fails Downlink tests." 1
+    return $?
+  }
+  ytdlp_notice ready "yt-dlp $YTDLP_LATEST is compatible with Downlink (pinned: $ytdlp_pin)." 0
+}
+
+check_ytdlp || exit 1
+
 PIN="$(sed -n 's/.*"torlnk": "\([^"]*\)".*/\1/p' engine/package.json)"
 [ -n "$PIN" ] || fail "could not read the torlnk pin in engine/package.json"
 NEWEST="$(printf '%s\n%s\n' "$PIN" "$VER" | sort -V | tail -1)"

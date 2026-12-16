@@ -27,10 +27,19 @@ public struct AppEnvironment: Sendable {
     public var appVersion: SemVer?
     /// `DOWNLINK_UPDATE_BASE`: where a rehearsal reads `update.json` and the disk image.
     public var updateBase: URL?
+    /// `Contents/Helpers/yt-dlp`, or `DOWNLINK_YTDLP`.
+    public var ytDlp: URL?
+    /// `Contents/Helpers/ffmpeg`, or `DOWNLINK_FFMPEG`.
+    public var ffmpeg: URL?
+    /// `Contents/Resources/music`, or `DOWNLINK_MUSIC_DIR`.
+    public var bundledMusicDir: URL?
+    /// `DOWNLINK_YTDLP` is set: run that binary as-is, without self-updates.
+    public var ytDlpDeveloperOverride: Bool
 
     public init(home: URL, stateRoot: URL, defaultDownloadDir: URL, node: URL? = nil, bundledEngine: URL? = nil,
                 npm: URL? = nil, licenses: URL? = nil, developerOverride: Bool = false, npmCache: URL? = nil,
-                appBundle: URL? = nil, bundleID: String? = nil, appVersion: SemVer? = nil, updateBase: URL? = nil) {
+                appBundle: URL? = nil, bundleID: String? = nil, appVersion: SemVer? = nil, updateBase: URL? = nil,
+                ytDlp: URL? = nil, ffmpeg: URL? = nil, bundledMusicDir: URL? = nil, ytDlpDeveloperOverride: Bool = false) {
         self.home = home
         self.stateRoot = stateRoot
         self.defaultDownloadDir = defaultDownloadDir
@@ -44,6 +53,10 @@ public struct AppEnvironment: Sendable {
         self.bundleID = bundleID
         self.appVersion = appVersion
         self.updateBase = updateBase
+        self.ytDlp = ytDlp
+        self.ffmpeg = ffmpeg
+        self.bundledMusicDir = bundledMusicDir
+        self.ytDlpDeveloperOverride = ytDlpDeveloperOverride
     }
 
     public var engineStateDir: URL { stateRoot.appendingPathComponent("engine", isDirectory: true) }
@@ -58,6 +71,12 @@ public struct AppEnvironment: Sendable {
     public var appUpdates: URL { stateRoot.appendingPathComponent("app-updates", isDirectory: true) }
     /// Engine state saved before a newer engine's first start.
     public var engineBackups: URL { stateRoot.appendingPathComponent("engine-backups", isDirectory: true) }
+    /// Updated `yt-dlp` binaries installed into Application Support (`YtDlpStore`).
+    public var ytDlpUpdates: URL { stateRoot.appendingPathComponent("yt-dlp-updates", isDirectory: true) }
+    /// Temporary staging directory for music downloads and tagging before moving to `<Artist>/<Album>/`.
+    public var musicStagingDir: URL { stateRoot.appendingPathComponent("music-staging", isDirectory: true) }
+    /// Persisted list of Music items.
+    public var musicQueueFile: URL { stateRoot.appendingPathComponent("music-queue.json") }
 
     /// The real app. The state folder is named after the bundle id, never "torlink": the CLI
     /// already owns ~/Library/Application Support/torlink and APFS is case-insensitive.
@@ -79,7 +98,10 @@ public struct AppEnvironment: Sendable {
             bundledEngine: resources?.appendingPathComponent("engine", isDirectory: true),
             npm: resources?.appendingPathComponent("npm", isDirectory: true),
             licenses: resources?.appendingPathComponent("licenses", isDirectory: true),
-            npmCache: home.appendingPathComponent("Library/Caches/\(id)/npm", isDirectory: true))
+            npmCache: home.appendingPathComponent("Library/Caches/\(id)/npm", isDirectory: true),
+            ytDlp: contents?.appendingPathComponent("Helpers/yt-dlp"),
+            ffmpeg: contents?.appendingPathComponent("Helpers/ffmpeg"),
+            bundledMusicDir: resources?.appendingPathComponent("music", isDirectory: true))
         if let bundleURL, bundleURL.pathExtension == "app" {
             env.appBundle = bundleURL
             env.bundleID = bundleID
@@ -92,6 +114,12 @@ public struct AppEnvironment: Sendable {
             env.bundledEngine = URL(fileURLWithPath: engine, isDirectory: true)
             env.developerOverride = true
         }
+        if let ytDlp = processEnvironment["DOWNLINK_YTDLP"] {
+            env.ytDlp = URL(fileURLWithPath: ytDlp)
+            env.ytDlpDeveloperOverride = true
+        }
+        if let ffmpeg = processEnvironment["DOWNLINK_FFMPEG"] { env.ffmpeg = URL(fileURLWithPath: ffmpeg) }
+        if let musicDir = processEnvironment["DOWNLINK_MUSIC_DIR"] { env.bundledMusicDir = URL(fileURLWithPath: musicDir, isDirectory: true) }
         return env
     }
 }

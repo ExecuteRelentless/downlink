@@ -79,4 +79,20 @@ public struct Settings {
         get { defaults.object(forKey: "lastAppUpdateCheck") as? Date }
         nonmutating set { defaults.set(newValue, forKey: "lastAppUpdateCheck") }
     }
+
+    /// Music output format: `.m4a` (default) or `.mp3`.
+    public var musicFormat: MusicFormat {
+        get { defaults.string(forKey: "musicFormat").flatMap(MusicFormat.init(rawValue:)) ?? .m4a }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: "musicFormat") }
+    }
+
+    public var lastYtDlpUpdateCheck: Date? {
+        get { defaults.object(forKey: "lastYtDlpUpdateCheck") as? Date }
+        nonmutating set { defaults.set(newValue, forKey: "lastYtDlpUpdateCheck") }
+    }
+
+    public var latestKnownYtDlp: YtDlpVersion? {
+        get { defaults.string(forKey: "latestKnownYtDlp").flatMap(YtDlpVersion.init(parsing:)) }
+        nonmutating set { defaults.set(newValue?.description, forKey: "latestKnownYtDlp") }
+    }
 }

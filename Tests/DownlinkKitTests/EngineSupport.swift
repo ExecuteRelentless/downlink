@@ -22,6 +22,24 @@ enum StagedPayload {
     }
 }
 
+/// The music tools staged by `scripts/make-music-tools.sh`.
+enum StagedMusicTools {
+    static var root: URL {
+        let cache = ProcessInfo.processInfo.environment["DOWNLINK_BUILD_CACHE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/Downlink/build", isDirectory: true)
+        return cache.appendingPathComponent("music-tools/current", isDirectory: true)
+    }
+
+    static var ytDlp: URL { root.appendingPathComponent("Helpers/yt-dlp") }
+    static var ffmpeg: URL { root.appendingPathComponent("Helpers/ffmpeg") }
+    static var musicDir: URL { root.appendingPathComponent("Resources/music", isDirectory: true) }
+    static var licensesDir: URL { root.appendingPathComponent("Resources/licenses", isDirectory: true) }
+
+    static var built: Bool {
+        FileManager.default.isExecutableFile(atPath: ytDlp.path) && FileManager.default.isExecutableFile(atPath: ffmpeg.path)
+    }
+}
+
 enum InstalledTools {
     /// `DOWNLINK_TEST_TORLNK=<path>` runs the engine tests against that torlnk (say, the
     /// newest npm release installed into a temp prefix, as upstream-watch.sh does) instead of
