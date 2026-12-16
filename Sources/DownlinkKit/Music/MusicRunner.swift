@@ -18,16 +18,39 @@ public enum MusicRunnerError: Error, Equatable, LocalizedError, Sendable {
 
 /// Runs `yt-dlp` and `ffmpeg` subprocesses for searching, downloading, and tagging a track.
 public enum MusicRunner {
+    public static func searchArguments(track: SpotifyTrack, tools: MusicTools, limit: Int = 8) -> [String] {
+        var args = ["--ignore-config", "--dump-json", "--flat-playlist", "--no-playlist", "--no-warnings"]
+        if let node = tools.node, FileManager.default.isExecutableFile(atPath: node.path) {
+            args += ["--no-js-runtimes", "--js-runtimes", "node:\(node.path)"]
+        }
+        args.append("ytsearch\(limit):\(track.searchQuery)")
+        return args
+    }
+
+    public static func downloadArguments(url: URL, stagingDir: URL, tools: MusicTools) -> [String] {
+        let template = stagingDir.appendingPathComponent("audio.%(ext)s").path
+        var args = [
+            "--ignore-config",
+            "--no-playlist",
+            "--newline",
+            "--no-warnings",
+            "--ffmpeg-location", tools.ffmpeg.deletingLastPathComponent().path,
+            "-f", "bestaudio[ext=m4a]/bestaudio",
+            "-o", template,
+        ]
+        if let node = tools.node, FileManager.default.isExecutableFile(atPath: node.path) {
+            args += ["--no-js-runtimes", "--js-runtimes", "node:\(node.path)"]
+        }
+        args.append(url.absoluteString)
+        return args
+    }
+
     public static func searchYouTube(
         track: SpotifyTrack,
         tools: MusicTools,
         limit: Int = 8
     ) async throws -> [YouTubeCandidate] {
-        var args = ["--dump-json", "--flat-playlist", "--no-playlist", "--no-warnings"]
-        if let node = tools.node, FileManager.default.isExecutableFile(atPath: node.path) {
-            args += ["--no-js-runtimes", "--js-runtimes", "node:\(node.path)"]
-        }
-        args.append("ytsearch\(limit):\(track.searchQuery)")
+        let args = searchArguments(track: track, tools: tools, limit: limit)
 
         let result = try await ProcessRunner.run(
             tools.ytDlp,
@@ -51,20 +74,7 @@ public enum MusicRunner {
         onProgress: @Sendable @escaping (Double) -> Void
     ) async throws -> URL {
         try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
-        let template = stagingDir.appendingPathComponent("audio.%(ext)s").path
-
-        var args = [
-            "--no-playlist",
-            "--newline",
-            "--no-warnings",
-            "--ffmpeg-location", tools.ffmpeg.deletingLastPathComponent().path,
-            "-f", "bestaudio[ext=m4a]/bestaudio",
-            "-o", template,
-        ]
-        if let node = tools.node, FileManager.default.isExecutableFile(atPath: node.path) {
-            args += ["--no-js-runtimes", "--js-runtimes", "node:\(node.path)"]
-        }
-        args.append(url.absoluteString)
+        let args = downloadArguments(url: url, stagingDir: stagingDir, tools: tools)
 
         let result = try await runStreamingLines(
             tools.ytDlp,

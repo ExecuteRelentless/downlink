@@ -15,7 +15,7 @@ import DownlinkKit
         for track in worstTracks {
             let dest = MusicPath.destination(root: root, track: track, format: .m4a)
             #expect(dest.path.hasPrefix("/tmp/Music/"))
-            #expect(dest.lastPathComponent.count <= 135)
+            #expect(dest.lastPathComponent.utf8.count <= 255)
 
             let item = MusicItem(
                 id: MusicItem.makeID(trackID: track.id, format: .m4a),

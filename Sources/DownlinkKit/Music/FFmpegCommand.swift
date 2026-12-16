@@ -49,6 +49,9 @@ public enum FFmpegCommand {
         if let trackNumber = track.trackNumber, trackNumber > 0 {
             args += ["-metadata", "track=\(trackNumber)"]
         }
+        if let discNumber = track.discNumber, discNumber > 0 {
+            args += ["-metadata", "disc=\(discNumber)"]
+        }
         if let year = track.year {
             args += ["-metadata", "date=\(year)"]
         }

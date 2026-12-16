@@ -23,24 +23,30 @@ public struct WebPageMetadata: Equatable, Sendable {
     public var album: String?
     public var year: Int?
     public var trackNumber: Int?
+    public var discNumber: Int?
     public var coverArtURL: URL?
     public var totalCount: Int?
     public var trackNumbersByID: [String: Int]
+    public var discNumbersByID: [String: Int]
 
     public init(
         album: String? = nil,
         year: Int? = nil,
         trackNumber: Int? = nil,
+        discNumber: Int? = nil,
         coverArtURL: URL? = nil,
         totalCount: Int? = nil,
-        trackNumbersByID: [String: Int] = [:]
+        trackNumbersByID: [String: Int] = [:],
+        discNumbersByID: [String: Int] = [:]
     ) {
         self.album = album
         self.year = year
         self.trackNumber = trackNumber
+        self.discNumber = discNumber
         self.coverArtURL = coverArtURL
         self.totalCount = totalCount
         self.trackNumbersByID = trackNumbersByID
+        self.discNumbersByID = discNumbersByID
     }
 }
 
@@ -184,6 +190,7 @@ public enum SpotifyParser {
                 meta.coverArtURL = largestCoverSourceURL(albumObj["coverArt"] as? [String: Any])
             }
             meta.trackNumber = int(entity["trackNumber"])
+            meta.discNumber = int(entity["discNumber"])
         case .album:
             if let dateObj = entity["date"] as? [String: Any] {
                 meta.year = int(dateObj["year"]) ?? meta.year
@@ -193,9 +200,13 @@ public enum SpotifyParser {
                 meta.totalCount = int(tracksV2["totalCount"])
                 for wrapper in tracksV2["items"] as? [[String: Any]] ?? [] {
                     guard let tr = wrapper["track"] as? [String: Any],
-                          let tid = string(tr["id"]) ?? extractSpotifyID(from: string(tr["uri"])),
-                          let num = int(tr["trackNumber"]) else { continue }
-                    meta.trackNumbersByID[tid] = num
+                          let tid = string(tr["id"]) ?? extractSpotifyID(from: string(tr["uri"])) else { continue }
+                    if let num = int(tr["trackNumber"]) {
+                        meta.trackNumbersByID[tid] = num
+                    }
+                    if let disc = int(tr["discNumber"]) {
+                        meta.discNumbersByID[tid] = disc
+                    }
                 }
             }
         case .playlist:
@@ -225,8 +236,13 @@ public enum SpotifyParser {
             updated.album = updated.album ?? web.album
             updated.year = updated.year ?? web.year
             updated.coverArtURL = updated.coverArtURL ?? web.coverArtURL
-            if updated.trackNumber == nil {
-                updated.trackNumber = web.trackNumber ?? web.trackNumbersByID[track.id]
+            // Web per-track numbering and disc numbers come from album metadata (accurate across multi-disc sets),
+            // whereas embed only has list position (`index + 1`).
+            if let explicitTrack = web.trackNumbersByID[track.id] ?? (embed.kind == .track ? web.trackNumber : nil) {
+                updated.trackNumber = explicitTrack
+            }
+            if let explicitDisc = web.discNumbersByID[track.id] ?? (embed.kind == .track ? web.discNumber : nil) {
+                updated.discNumber = explicitDisc
             }
             return updated
         }

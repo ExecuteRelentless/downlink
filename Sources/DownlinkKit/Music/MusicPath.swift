@@ -16,7 +16,10 @@ public enum MusicFormat: String, Codable, CaseIterable, Sendable {
 
 /// Safe filename and `<root>/<Artist>/<Album>/<NN> - <Title>.<ext>` destination resolution.
 public enum MusicPath {
-    public static func sanitiseComponent(_ raw: String, fallback: String) -> String {
+    private static let maxFilenameUTF8Bytes = 255
+    private static let reservedDuplicateSuffixBytes = 12
+
+    public static func sanitiseComponent(_ raw: String, fallback: String, maxUTF8Bytes: Int = 220) -> String {
         let invalid = CharacterSet(charactersIn: "/\\:?*\"<>|")
         var cleaned = raw.unicodeScalars.map { scalar -> String in
             if scalar.value <= 0x1F || invalid.contains(scalar) {
@@ -26,28 +29,25 @@ public enum MusicPath {
         }.joined()
         cleaned = cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         if cleaned.isEmpty || cleaned == "." || cleaned == ".." {
-            return fallback
+            return truncateUTF8(fallback, maxBytes: maxUTF8Bytes)
         }
-        // Keep path components safely under HFS+/APFS 255-byte limit.
-        if cleaned.count > 120 {
-            cleaned = String(cleaned.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return cleaned.isEmpty ? fallback : cleaned
+        cleaned = truncateUTF8(cleaned, maxBytes: maxUTF8Bytes)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return cleaned.isEmpty ? truncateUTF8(fallback, maxBytes: maxUTF8Bytes) : cleaned
     }
 
     public static func destination(root: URL, track: SpotifyTrack, format: MusicFormat) -> URL {
-        let artistFolder = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist")
-        let albumFolder = sanitiseComponent(track.album ?? "Singles", fallback: "Singles")
-        let titlePart = sanitiseComponent(track.title, fallback: "Untitled Track")
-        let fileStem: String = if let number = track.trackNumber, number > 0 {
-            String(format: "%02d - %@", number, titlePart)
-        } else {
-            titlePart
-        }
+        let artistFolder = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist", maxUTF8Bytes: 240)
+        let albumFolder = sanitiseComponent(track.album ?? "Singles", fallback: "Singles", maxUTF8Bytes: 240)
+        let prefix = (track.trackNumber.flatMap { $0 > 0 ? String(format: "%02d - ", $0) : nil }) ?? ""
+        let extPart = ".\(format.fileExtension)"
+        let titleBudget = max(16, maxFilenameUTF8Bytes - prefix.utf8.count - extPart.utf8.count - reservedDuplicateSuffixBytes)
+        let titlePart = sanitiseComponent(track.title, fallback: "Untitled Track", maxUTF8Bytes: titleBudget)
+        let fileStem = prefix + titlePart
         return root
             .appendingPathComponent(artistFolder, isDirectory: true)
             .appendingPathComponent(albumFolder, isDirectory: true)
-            .appendingPathComponent("\(fileStem).\(format.fileExtension)", isDirectory: false)
+            .appendingPathComponent("\(fileStem)\(extPart)", isDirectory: false)
     }
 
     public static func uniqueDestination(
@@ -57,12 +57,31 @@ public enum MusicPath {
         guard exists(target) else { return target }
         let dir = target.deletingLastPathComponent()
         let ext = target.pathExtension
+        let extSuffix = ext.isEmpty ? "" : ".\(ext)"
         let stem = target.deletingPathExtension().lastPathComponent
         var n = 2
         while true {
-            let candidate = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+            let numSuffix = " \(n)\(extSuffix)"
+            let stemBudget = max(1, maxFilenameUTF8Bytes - numSuffix.utf8.count)
+            let boundedStem = truncateUTF8(stem, maxBytes: stemBudget)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalStem = boundedStem.isEmpty ? "Track" : boundedStem
+            let candidate = dir.appendingPathComponent("\(finalStem)\(numSuffix)")
             if !exists(candidate) { return candidate }
             n += 1
         }
+    }
+
+    private static func truncateUTF8(_ text: String, maxBytes: Int) -> String {
+        guard text.utf8.count > maxBytes else { return text }
+        var result = ""
+        var usedBytes = 0
+        for ch in text {
+            let bytes = ch.utf8.count
+            if usedBytes + bytes > maxBytes { break }
+            result.append(ch)
+            usedBytes += bytes
+        }
+        return result
     }
 }

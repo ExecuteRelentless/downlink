@@ -95,6 +95,35 @@ import DownlinkKit
         #expect(parsed.collection.tracks[0].title == "Carefree Melody")
     }
 
+    @Test func webTrackAndDiscNumbersOverrideEmbedListPosition() throws {
+        let embedHTML = try String(decoding: Fixture.data("spotify-embed-album.html"), as: UTF8.self)
+        let parsed = try SpotifyParser.parseEmbedHTML(embedHTML, kind: .album, id: "5Z9iiGl2FcIfa3BMiv6OIw")
+        // Embed assigns positional 1, 2 to trk1, trk2. Simulate disc 2 where web metadata says trk2 is disc 2 track 1.
+        let payload: [String: Any] = [
+            "entities": [
+                "items": [
+                    "spotify:album:5Z9iiGl2FcIfa3BMiv6OIw": [
+                        "tracksV2": [
+                            "totalCount": 2,
+                            "items": [
+                                ["track": ["uri": "spotify:track:track111111111111111111", "trackNumber": 12, "discNumber": 1]],
+                                ["track": ["uri": "spotify:track:track222222222222222222", "trackNumber": 1, "discNumber": 2]],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]
+        let b64 = try JSONSerialization.data(withJSONObject: payload).base64EncodedString()
+        let webHTML = "<html><script id=\"initialState\" type=\"text/plain\">\(b64)</script></html>"
+        let webMeta = SpotifyParser.parseWebPageHTML(webHTML, kind: .album, id: "5Z9iiGl2FcIfa3BMiv6OIw")
+        let merged = SpotifyParser.merge(embed: parsed.collection, web: webMeta)
+        #expect(merged.tracks[0].trackNumber == 12)
+        #expect(merged.tracks[0].discNumber == 1)
+        #expect(merged.tracks[1].trackNumber == 1)
+        #expect(merged.tracks[1].discNumber == 2)
+    }
+
     @Test func unexpectedPageFormatThrowsClearError() {
         #expect(throws: SpotifyParseError.self) {
             try SpotifyParser.parseEmbedHTML("<html><body>Spotify updated</body></html>", kind: .track, id: "abc")
@@ -173,6 +202,32 @@ import DownlinkKit
         #expect(best.id == "live1")
     }
 
+    @Test func avoidsSubstringPenaltyForWordsLikeOliverAndDiscover() {
+        let track = SpotifyTrack(
+            id: "od1",
+            title: "Oliver Discover",
+            artists: ["Independent"],
+            album: "Singles",
+            trackNumber: 1,
+            year: 2024,
+            durationMs: 200_000,
+            coverArtURL: nil
+        )
+        let candidate = YouTubeCandidate(
+            id: "od-yt",
+            title: "Oliver Discover",
+            channel: "Independent",
+            uploader: "Independent",
+            durationSeconds: 235,
+            url: URL(string: "https://www.youtube.com/watch?v=od-yt")!
+        )
+        guard case .matched(let best, _) = YouTubeMatcher.pickBest(for: track, from: [candidate]) else {
+            Issue.record("Expected Oliver Discover not to trigger live/cover substring penalties")
+            return
+        }
+        #expect(best.id == "od-yt")
+    }
+
     @Test func parsesYtDlpDownloadProgressLines() {
         #expect(YouTubeMatcher.parseDownloadProgress("[download]   0.0% of    3.17MiB at  229.89KiB/s ETA 00:14") == 0.0)
         #expect(YouTubeMatcher.parseDownloadProgress("[download]  63.1% of    3.17MiB at    4.75MiB/s ETA 00:00") == 0.631)
@@ -246,5 +301,59 @@ import DownlinkKit
             #expect(mp3Args[idx + 1] == "libmp3lame")
         }
         #expect(mp3Args.contains("-id3v2_version"))
+
+        let discTrack = SpotifyTrack(
+            id: "t-disc",
+            title: "Opening",
+            artists: ["Composer"],
+            album: "Double LP",
+            trackNumber: 1,
+            discNumber: 2,
+            year: 2022,
+            durationMs: 180_000,
+            coverArtURL: nil
+        )
+        let discArgs = FFmpegCommand.arguments(inputAudio: inputM4a, coverArt: nil, output: outM4a, track: discTrack, format: .m4a)
+        #expect(discArgs.contains("disc=2"))
+    }
+
+    @Test func truncatesMultibyteTitlesWithin255UTF8BytesIncludingPrefixSuffixAndExt() {
+        let root = URL(fileURLWithPath: "/tmp/Music", isDirectory: true)
+        let cjkTitle = String(repeating: "東京", count: 55) // 110 chars, 330 UTF-8 bytes
+        let cjkAlbum = String(repeating: "夢", count: 100)  // 100 chars, 300 UTF-8 bytes
+        let track = SpotifyTrack(
+            id: "cjk1",
+            title: cjkTitle,
+            artists: [String(repeating: "歌", count: 100)],
+            album: cjkAlbum,
+            trackNumber: 1,
+            year: 2025,
+            durationMs: 200_000
+        )
+        let dest = MusicPath.destination(root: root, track: track, format: .m4a)
+        let components = dest.pathComponents.suffix(3) // Artist, Album, Filename
+        for component in components {
+            #expect(component.utf8.count <= 255, "\(component) is \(component.utf8.count) UTF-8 bytes")
+        }
+        let unique = MusicPath.uniqueDestination(for: dest, exists: { $0 == dest })
+        #expect(unique.lastPathComponent.utf8.count <= 255)
+        #expect(unique.lastPathComponent.hasSuffix(".m4a"))
+    }
+
+    @Test func musicRunnerCommandsIgnoreUserYtDlpConfigFirst() {
+        let track = SpotifyTrack(id: "t1", title: "Song", artists: ["Artist"], durationMs: 180_000)
+        let tools = MusicTools(
+            ytDlp: URL(fileURLWithPath: "/opt/bin/yt-dlp"),
+            ffmpeg: URL(fileURLWithPath: "/opt/bin/ffmpeg"),
+            node: URL(fileURLWithPath: "/opt/bin/node")
+        )
+        let searchArgs = MusicRunner.searchArguments(track: track, tools: tools)
+        #expect(searchArgs.first == "--ignore-config")
+        let dlArgs = MusicRunner.downloadArguments(
+            url: URL(string: "https://www.youtube.com/watch?v=abc")!,
+            stagingDir: URL(fileURLWithPath: "/tmp/staging"),
+            tools: tools
+        )
+        #expect(dlArgs.first == "--ignore-config")
     }
 }

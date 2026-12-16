@@ -139,10 +139,8 @@ public enum YouTubeMatcher {
             }
         }
 
-        // 5. Penalize non-studio variants unless the Spotify track itself asks for them
-        let rawTargetLower = track.title.lowercased()
-        let rawCandLower = candidate.title.lowercased()
-        for term in penaltyTerms where rawCandLower.contains(term) && !rawTargetLower.contains(term) {
+        // 5. Penalize non-studio variants unless the Spotify track itself asks for them (whole-token/phrase match)
+        for term in penaltyTerms where containsPhrase(term, in: candTitle) && !containsPhrase(term, in: targetTitle) {
             points -= 35.0
         }
 
@@ -164,6 +162,12 @@ public enum YouTubeMatcher {
             .replacingOccurrences(of: #"[^\p{L}\p{N}\s]"#, with: " ", options: .regularExpression)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
+    }
+
+    private static func containsPhrase(_ phrase: String, in normalisedText: String) -> Bool {
+        let normPhrase = normalise(phrase)
+        guard !normPhrase.isEmpty, !normalisedText.isEmpty else { return false }
+        return " \(normalisedText) ".contains(" \(normPhrase) ")
     }
 
     private static func tokens(_ normalised: String) -> Set<String> {
