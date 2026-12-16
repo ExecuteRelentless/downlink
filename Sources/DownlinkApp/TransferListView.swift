@@ -24,7 +24,7 @@ struct TransferListView: View {
                     Label("No transfers match", systemImage: "line.3.horizontal.decrease.circle")
                 } actions: {
                     Button("Show All") {
-                        ui.filter = .all
+                        ui.filterSelection = .transfer(.all)
                         ui.filterText = ""
                     }
                 }
@@ -75,11 +75,12 @@ struct TransferListView: View {
         ContentUnavailableView {
             Label("No transfers", systemImage: "arrow.down.circle")
         } description: {
-            Text("Find something to download, open a .torrent file, or paste a magnet link. \(PrivacyNote.exposure)")
+            Text("Find something to download, paste a Spotify link in Music, open a .torrent file, or paste a magnet link. \(PrivacyNote.exposure)")
         } actions: {
-            Button("Find Torrents") { ui.showingSearch = true }
+            Button("Find Torrents") { ui.mainMode = .search }
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.enginePhase != .running)
+            Button("Music") { ui.mainMode = .music }
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }
                 .disabled(model.enginePhase != .running)
         }

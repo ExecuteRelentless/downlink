@@ -37,11 +37,14 @@ struct TransferRowView: View {
     }
 
     /// The full error, which the one-line status may cut off.
-    private var errorHelp: String { row.state == .failed ? (row.error ?? "Download failed") : row.name }
+    private var errorHelp: String {
+        if let music = row.music, music.stage == .noMatch { return "No matching YouTube audio found within duration range" }
+        return row.state == .failed ? (row.error ?? "Download failed") : row.name
+    }
 
     private var normalBody: some View {
         HStack(alignment: .center, spacing: 10) {
-            FileIcon(name: row.name, size: 36, caution: row.needsAttention)
+            rowIcon(size: 36)
             // 16 + 13 + 16 + 13 pt of lines: the four have to fit 62 pt with no spacing.
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.name)
@@ -63,6 +66,7 @@ struct TransferRowView: View {
                     .lineLimit(1)
                     .help(errorHelp)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 62)
     }
@@ -70,13 +74,13 @@ struct TransferRowView: View {
     /// The bar runs behind the name and status, the state colour at 30%.
     private var compactBody: some View {
         HStack(spacing: 6) {
-            FileIcon(name: row.name, size: 16, caution: row.needsAttention)
+            rowIcon(size: 16)
             HStack(spacing: 8) {
                 Text(row.name)
                     .font(.system(size: 12))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: 8)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if hovering {
                     RowButtons(row: row, size: 14, selected: selected, hint: $hint)
                 } else {
@@ -111,6 +115,23 @@ struct TransferRowView: View {
         if selected, row.needsAttention { return AnyShapeStyle(Color.white) }
         if row.state == .failed { return AnyShapeStyle(Color.red) }
         return row.needsAttention ? AnyShapeStyle(Color(nsColor: .systemOrange)) : AnyShapeStyle(.secondary)
+    }
+
+    @ViewBuilder private func rowIcon(size: CGFloat) -> some View {
+        if let music = row.music {
+            CoverArtView(url: music.coverArtURL, size: size)
+                .overlay(alignment: .bottomLeading) {
+                    if row.needsAttention {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.black, .yellow)
+                            .font(.system(size: size >= 32 ? 16 : 9))
+                            .offset(x: -1, y: 1)
+                    }
+                }
+        } else {
+            FileIcon(name: row.name, size: size, caution: row.needsAttention)
+        }
     }
 }
 
@@ -167,12 +188,22 @@ private struct RowButtonIcon: View {
 extension TransferRow {
     /// Checks this row alone, so a list of rows doesn't search the whole list once per row.
     func allows(_ action: TransferAction) -> Bool {
-        !TransferActions.plan(action, rows: [self], keepSharing: false).isEmpty
+        TransferActions.canApply(action, to: self)
     }
 
     /// The one action a row's control button offers in this state. An online-drive item is
     /// never shared; a failed move offers Try Again.
     var control: (symbol: String, label: String, action: TransferAction)? {
+        if let music {
+            return switch music.stage {
+            case .queued, .searching, .downloading, .tagging:
+                ("xmark.circle.fill", "Cancel", .pause)
+            case .failed, .noMatch, .cancelled:
+                ("arrow.clockwise.circle.fill", "Retry", .retry)
+            case .finished, .missing:
+                nil
+            }
+        }
         if isStagedAndDone { return moveFailed ? ("arrow.clockwise.circle.fill", "Try Again", .retry) : nil }
         return switch state {
         case .downloading, .queued: ("pause.circle.fill", "Pause", .pause)

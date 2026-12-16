@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         model.open(urls)
         // Show where it landed: the transfer list, in front.
-        MainWindowState.shared.showingSearch = false
+        MainWindowState.shared.mainMode = .transfers
         NSApp.activate()
     }
 

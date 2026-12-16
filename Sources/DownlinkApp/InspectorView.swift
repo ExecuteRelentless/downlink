@@ -15,7 +15,9 @@ struct InspectorView: View {
                 Picker("Section", selection: $ui.inspectorTab) {
                     Label("General", systemImage: "info.circle").tag(InspectorTab.general)
                     Label("Activity", systemImage: "waveform.path.ecg").tag(InspectorTab.activity)
-                    Label("Files", systemImage: "list.bullet").tag(InspectorTab.files)
+                    if !rows[0].isMusic {
+                        Label("Files", systemImage: "list.bullet").tag(InspectorTab.files)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -25,6 +27,11 @@ struct InspectorView: View {
                 Group {
                     if rows.count > 1 {
                         SummaryFields(rows: rows)
+                    } else if let music = rows[0].music {
+                        switch ui.inspectorTab {
+                        case .general, .files: MusicGeneralFields(row: rows[0], music: music)
+                        case .activity: MusicActivityFields(row: rows[0], music: music)
+                        }
                     } else {
                         switch ui.inspectorTab {
                         case .general: GeneralFields(row: rows[0])
@@ -53,7 +60,11 @@ private struct InspectorHeader: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if rows.count == 1 {
-                FileIcon(name: rows[0].name, size: 32, caution: rows[0].needsAttention)
+                if let music = rows[0].music {
+                    CoverArtView(url: music.coverArtURL, size: 32)
+                } else {
+                    FileIcon(name: rows[0].name, size: 32, caution: rows[0].needsAttention)
+                }
             } else {
                 Image(systemName: rows.isEmpty ? "tray" : "square.stack")
                     .font(.system(size: 24, weight: .light))
@@ -241,6 +252,90 @@ extension TransferState {
         case .finished: "Finished, not sharing"
         case .missing: "Files not found"
         case .unknown: "Working"
+        }
+    }
+}
+
+private struct MusicGeneralFields: View {
+    let row: TransferRow
+    let music: MusicRowMeta
+    @Environment(\.appModel) private var model
+    @Environment(\.windowState) private var ui
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            Field("Title") { Text(row.name).textSelection(.enabled).lineLimit(3) }
+            Field("Artist") { Text(music.artist).textSelection(.enabled).lineLimit(2) }
+            if let album = music.album {
+                Field("Album") { Text(album).textSelection(.enabled).lineLimit(2) }
+            }
+            if let trackNumber = music.trackNumber {
+                Field("Track") { Text(String(trackNumber)) }
+            }
+            if let year = music.year {
+                Field("Year") { Text(String(year)) }
+            }
+            Field("Format") { Text(music.format.title) }
+            if let bytes = row.totalBytes, bytes > 0 {
+                Field("Size") { Text(Format.bytes(bytes)) }
+            }
+            Field("Where") {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(GeneralFields.abbreviated(model.folder(for: row)))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Button { ui.reveal(row, model) } label: {
+                        Image(systemName: "magnifyingglass.circle.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Show in Finder")
+                    .accessibilityLabel("Show in Finder")
+                }
+            }
+            if let ytURL = music.youtubeURL {
+                Field("Match") {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(music.youtubeTitle ?? ytURL)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                            .textSelection(.enabled)
+                        CopyButton(label: "Copy YouTube URL") { ui.copy([ytURL]) }
+                    }
+                }
+            }
+            if let added = row.addedAt {
+                Field("Added") { Text(added, format: .dateTime) }
+            }
+            if let completed = row.completedAt {
+                Field("Completed") { Text(completed, format: .dateTime) }
+            }
+            if let error = row.error {
+                Field("Status") {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .lineLimit(6)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+}
+
+private struct MusicActivityFields: View {
+    let row: TransferRow
+    let music: MusicRowMeta
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            Field("State") { Text(TransferText.statusLine(row)) }
+            Field("Progress") {
+                HStack(spacing: 8) {
+                    Text("\(row.progress)%")
+                    ProgressBar(fraction: row.barFraction, fill: row.barColor, height: 8)
+                }
+            }
+            Field("Format") { Text(music.format.title) }
         }
     }
 }

@@ -224,6 +224,10 @@ public final class MusicManager {
         updateTask?.cancel()
     }
 
+    public func dismissYtDlpFallbackNotice() {
+        ytDlpFallbackNotice = nil
+    }
+
     // MARK: - Fetching Spotify Links
 
     public func submitLink() async {

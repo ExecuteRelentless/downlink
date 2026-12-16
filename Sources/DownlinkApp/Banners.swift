@@ -6,7 +6,12 @@ struct Banners: View {
     @Environment(\.appModel) private var model
 
     var body: some View {
-        if let notice = model.fallbackNotice { FallbackBanner(notice: notice) }
+        if let notice = model.fallbackNotice {
+            FallbackBanner(notice: notice) { model.fallbackNotice = nil }
+        }
+        if let ytNotice = model.music.ytDlpFallbackNotice {
+            FallbackBanner(notice: ytNotice) { model.music.dismissYtDlpFallbackNotice() }
+        }
         if model.showRecoveredBanner { RecoveredBanner() }
         ForEach(Array(model.disconnectedDrives.enumerated()), id: \.offset) { _, drive in
             DriveAwayBanner(name: drive.name, paused: drive.paused)
@@ -47,8 +52,8 @@ private struct RecoveredBanner: View {
 
 /// An updated torlink failed to start and the app went back to an older one.
 private struct FallbackBanner: View {
-    @Environment(\.appModel) private var model
     let notice: String
+    let onDismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -57,7 +62,7 @@ private struct FallbackBanner: View {
             Text(notice + " It won't be offered again.")
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Dismiss") { model.fallbackNotice = nil }
+            Button("Dismiss", action: onDismiss)
                 .buttonStyle(.link)
         }
         .font(.callout)

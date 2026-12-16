@@ -13,18 +13,28 @@ struct MainView: View {
     @State private var dropTargeted = false
 
     private var rows: [TransferRow] {
-        TransferQuery.apply(model.transfers, filter: ui.filter, text: ui.filterText,
-                       sort: sort, reversed: sortReversed)
+        switch ui.filterSelection {
+        case .transfer(let filter):
+            return TransferQuery.apply(model.transfers, filter: filter, text: ui.filterText,
+                                       sort: sort, reversed: sortReversed)
+        case .music:
+            return TransferQuery.apply(model.transfers.filter(\.isMusic), filter: .all, text: ui.filterText,
+                                       sort: sort, reversed: sortReversed)
+        }
     }
 
     var body: some View {
         @Bindable var ui = ui
         let rows = rows
         VStack(spacing: 0) {
-            if ui.showingSearch {
+            switch ui.mainMode {
+            case .search:
                 SearchView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+            case .music:
+                MusicView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .transfers:
                 if showFilterBar { FilterBar() }
                 Banners()
                 TransferListView(rows: rows)
@@ -35,7 +45,7 @@ struct MainView: View {
         }
         .onChange(of: showFilterBar) { _, shown in
             // A hidden filter must not keep hiding rows.
-            if !shown { (ui.filter, ui.filterText) = (.all, "") }
+            if !shown { (ui.filterSelection, ui.filterText) = (.transfer(.all), "") }
         }
         .quickLookPreview($ui.quickLookURL)
         .sheet(item: $ui.addSheet) { AddMagnetSheet(prefill: $0.prefill) }
@@ -53,7 +63,15 @@ struct MainView: View {
             Text(pending.prompt.message)
         }
         .onPasteCommand(of: [.plainText]) { _ in
-            if let magnet = AddMagnetSheet.clipboardMagnet() { ui.addSheet = AddRequest(prefill: magnet) }
+            if let text = NSPasteboard.general.string(forType: .string) {
+                if SpotifyLink.parse(text) != nil {
+                    model.music.linkInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ui.mainMode = .music
+                    Task { await model.music.submitLink() }
+                } else if MagnetInput.isMagnetOrHash(text) {
+                    ui.addSheet = AddRequest(prefill: text)
+                }
+            }
         }
         .dropDestination(for: URL.self) { urls, _ in
             let torrents = urls.filter { $0.pathExtension.lowercased() == "torrent" }
