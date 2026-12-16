@@ -72,6 +72,12 @@ import DownlinkKit
         #expect(parsed.collection.title == "Road Trip Mix")
         #expect(parsed.collection.tracks.count == 2)
         #expect(parsed.collection.coverArtURL?.absoluteString == "https://example.test/pl-300.jpg")
+        #expect(parsed.collection.tracks.allSatisfy { $0.coverArtURL == nil })
+        let mergedPlaylist = SpotifyParser.merge(
+            embed: parsed.collection,
+            web: WebPageMetadata(coverArtURL: URL(string: "https://example.test/pl-web.jpg"), totalCount: 2)
+        )
+        #expect(mergedPlaylist.tracks.allSatisfy { $0.coverArtURL == nil })
 
         let pfData = try Fixture.data("spotify-pathfinder-playlist.json")
         let page = try SpotifyParser.parsePathfinderPlaylist(pfData)
@@ -91,8 +97,10 @@ import DownlinkKit
         let parsed = try SpotifyParser.parseEmbedHTML(html, kind: .artist, id: "4fSMtiyC6lF5BUO1tUMWMs")
         #expect(parsed.collection.kind == .artist)
         #expect(parsed.collection.title == "Acoustic Studio")
+        #expect(parsed.collection.coverArtURL != nil)
         #expect(parsed.collection.tracks.count == 1)
         #expect(parsed.collection.tracks[0].title == "Carefree Melody")
+        #expect(parsed.collection.tracks[0].coverArtURL == nil)
     }
 
     @Test func webTrackAndDiscNumbersOverrideEmbedListPosition() throws {

@@ -5,6 +5,16 @@ public struct SpotifyClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
     private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private static let crawlerUA = "facebookexternalhit/1.1"
+
+    /// `api-partner.spotify.com` closes Apple's default TLS 1.3 ClientHello (`CFNetwork -9816`);
+    /// capping this session to TLS 1.2 completes the handshake cleanly and returns HTTP/2 200.
+    public static let pathfinderSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.tlsMinimumSupportedProtocolVersion = .TLSv12
+        cfg.tlsMaximumSupportedProtocolVersion = .TLSv12
+        return URLSession(configuration: cfg)
+    }()
 
     private let transport: Transport
 
@@ -19,8 +29,9 @@ public struct SpotifyClient: Sendable {
 
         // Best-effort supplementary fetch from open.spotify.com/<kind>/<id> to get
         // album name on single tracks, release year, and total track counts.
+        let webUA = link.kind == .track ? Self.crawlerUA : Self.desktopUA
         let webMeta: WebPageMetadata? = await {
-            guard let webData = try? await get(url: link.webURL) else { return nil }
+            guard let webData = try? await get(url: link.webURL, userAgent: webUA) else { return nil }
             let webHTML = String(decoding: webData, as: UTF8.self)
             return SpotifyParser.parseWebPageHTML(webHTML, kind: link.kind, id: link.id)
         }()
@@ -43,10 +54,55 @@ public struct SpotifyClient: Sendable {
             }
         }
 
+        // Recover per-track album cover art from /embed/track/<id> for artist links or any track still missing art
+        // (up to 100 tracks so large fallback playlists don't stall). Never copy collection/playlist cover onto tracks.
+        collection.tracks = await enrichMissingTrackArtwork(collection.tracks, maxLookups: 100)
+
         guard !collection.tracks.isEmpty else {
             throw SpotifyParseError.emptyCollection
         }
         return collection
+    }
+
+    private func enrichMissingTrackArtwork(_ tracks: [SpotifyTrack], maxLookups: Int) async -> [SpotifyTrack] {
+        let missingIndices = tracks.indices.filter { tracks[$0].coverArtURL == nil && !tracks[$0].id.contains("-") }
+        guard !missingIndices.isEmpty else { return tracks }
+        let limitedIndices = Array(missingIndices.prefix(maxLookups))
+
+        var updated = tracks
+        let maxConcurrent = 5
+        await withTaskGroup(of: (Int, URL?)?.self) { group in
+            var nextPos = 0
+            func enqueueNext() {
+                guard nextPos < limitedIndices.count else { return }
+                let idx = limitedIndices[nextPos]
+                nextPos += 1
+                let trackID = updated[idx].id
+                group.addTask {
+                    guard let embedURL = URL(string: "https://open.spotify.com/embed/track/\(trackID)"),
+                          let data = try? await get(url: embedURL),
+                          let parsed = try? SpotifyParser.parseEmbedHTML(
+                              String(decoding: data, as: UTF8.self),
+                              kind: .track,
+                              id: trackID
+                          ),
+                          let cover = parsed.collection.tracks.first?.coverArtURL else {
+                        return (idx, nil)
+                    }
+                    return (idx, cover)
+                }
+            }
+            for _ in 0..<min(maxConcurrent, limitedIndices.count) {
+                enqueueNext()
+            }
+            for await result in group {
+                if let (idx, cover) = result, let cover {
+                    updated[idx].coverArtURL = cover
+                }
+                enqueueNext()
+            }
+        }
+        return updated
     }
 
     private func fetchAllPlaylistTracks(
@@ -66,8 +122,12 @@ public struct SpotifyClient: Sendable {
             var req = URLRequest(url: SpotifyParser.pathfinderURL, timeoutInterval: 20)
             req.httpMethod = "POST"
             req.httpBody = body
+            req.assumesHTTP3Capable = false
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("https://open.spotify.com/", forHTTPHeaderField: "Referer")
+            req.setValue("https://open.spotify.com", forHTTPHeaderField: "Origin")
             req.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
 
             guard let (data, response) = try? await transport(req),
@@ -91,9 +151,9 @@ public struct SpotifyClient: Sendable {
         return (all, max(totalCount, all.count), warning)
     }
 
-    private func get(url: URL) async throws -> Data {
+    private func get(url: URL, userAgent: String = Self.desktopUA) async throws -> Data {
         var req = URLRequest(url: url, timeoutInterval: 20)
-        req.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         let (data, response) = try await transport(req)
         guard (200..<300).contains(response.statusCode) else {
@@ -103,7 +163,8 @@ public struct SpotifyClient: Sendable {
     }
 
     @Sendable public static func defaultTransport(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let session = request.url?.host == "api-partner.spotify.com" ? pathfinderSession : URLSession.shared
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, http)
     }

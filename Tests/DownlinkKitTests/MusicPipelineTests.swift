@@ -66,6 +66,40 @@ import DownlinkKit
         let link = try #require(SpotifyLink.parse("https://open.spotify.com/playlist/37i9dQZF1DX4UtSsGT1Sbe"))
         let collection = try await client.fetchCollection(for: link)
         #expect(collection.tracks.count == 2)
+        // Embed playlist mosaic image must never be stamped onto individual tracks.
+        #expect(collection.tracks.allSatisfy { $0.coverArtURL == nil })
+    }
+
+    @Test func pathfinderSessionUsesTLS12ForApiPartnerCompatibility() {
+        #expect(SpotifyClient.pathfinderSession.configuration.tlsMaximumSupportedProtocolVersion == .TLSv12)
+    }
+
+    @Test func enrichesTracksMissingCoverArtFromEmbedTrackAndLeavesNilWhenUnavailable() async throws {
+        let embedPlaylist = try String(decoding: Fixture.data("spotify-embed-playlist.html"), as: UTF8.self)
+        let embedTrack = try String(decoding: Fixture.data("spotify-embed-track.html"), as: UTF8.self)
+        // Playlist fixture contains p111111111111111111111 and p222222222222222222222; give art only to the first.
+        let parsedPl = try SpotifyParser.parseEmbedHTML(embedPlaylist, kind: .playlist, id: "37i9dQZF1DX4UtSsGT1Sbe")
+        let firstTrackID = try #require(parsedPl.collection.tracks.first?.id)
+
+        let client = SpotifyClient { req in
+            let url = try #require(req.url)
+            if url.host == "api-partner.spotify.com" {
+                return (Data(), HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+            }
+            if url.path == "/embed/track/\(firstTrackID)" {
+                return (Data(embedTrack.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            if url.path.hasPrefix("/embed/track/") {
+                return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+            }
+            let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(embedPlaylist.utf8), ok)
+        }
+        let link = try #require(SpotifyLink.parse("https://open.spotify.com/playlist/37i9dQZF1DX4UtSsGT1Sbe"))
+        let collection = try await client.fetchCollection(for: link)
+        #expect(collection.tracks.count == 2)
+        #expect(collection.tracks[0].coverArtURL?.absoluteString == "https://example.test/cover-640.jpg")
+        #expect(collection.tracks[1].coverArtURL == nil)
     }
 }
 

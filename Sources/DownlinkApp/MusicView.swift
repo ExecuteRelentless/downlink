@@ -165,6 +165,7 @@ private struct CollectionLoadedView: View {
                     SpotifyTrackRow(
                         index: index + 1,
                         track: track,
+                        showArtwork: collection.kind == .playlist || collection.kind == .artist,
                         selected: Binding(
                             get: { selectedTrackIDs.contains(track.id) },
                             set: { on in
@@ -245,6 +246,7 @@ private struct CollectionLoadedView: View {
 private struct SpotifyTrackRow: View {
     let index: Int
     let track: SpotifyTrack
+    let showArtwork: Bool
     @Binding var selected: Bool
 
     var body: some View {
@@ -259,6 +261,10 @@ private struct SpotifyTrackRow: View {
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 24, alignment: .trailing)
                 .fixedSize()
+
+            if showArtwork {
+                CoverArtView(url: track.coverArtURL, size: 28)
+            }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
@@ -347,6 +353,7 @@ struct CoverArtView: View {
                         placeholder
                     }
                 }
+                .id(url)
             } else {
                 placeholder
             }

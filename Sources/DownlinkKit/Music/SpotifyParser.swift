@@ -84,6 +84,9 @@ public enum SpotifyParser {
               !entity.isEmpty else {
             throw SpotifyParseError.unexpectedFormat("missing entity payload")
         }
+        if let entityType = string(entity["type"]), entityType != kind.rawValue {
+            throw SpotifyParseError.unexpectedFormat("expected \(kind.rawValue), got \(entityType)")
+        }
 
         let token = ((state["settings"] as? [String: Any])?["session"] as? [String: Any])?["accessToken"] as? String
         let title = string(entity["title"]) ?? string(entity["name"]) ?? "Untitled"
@@ -121,6 +124,7 @@ public enum SpotifyParser {
             ?? ((entity["authors"] as? [[String: Any]])?.compactMap { string($0["name"]) }.joined(separator: ", "))
             ?? ""
 
+        let trackCoverURL: URL? = (kind == .track || kind == .album) ? coverURL : nil
         var tracks: [SpotifyTrack] = []
         tracks.reserveCapacity(rawTracks.count)
         for (index, item) in rawTracks.enumerated() {
@@ -136,7 +140,7 @@ public enum SpotifyParser {
                 trackNumber: kind == .album ? (index + 1) : nil,
                 year: year,
                 durationMs: duration,
-                coverArtURL: coverURL
+                coverArtURL: trackCoverURL
             ))
         }
 
@@ -162,7 +166,9 @@ public enum SpotifyParser {
 
         // OpenGraph description for track: "Artist · Album · Song · 1987"
         if kind == .track, let ogDesc = extractMetaContent(property: "og:description", from: html) {
-            let parts = ogDesc.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let parts = decodeHTMLEntities(ogDesc)
+                .components(separatedBy: " · ")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             if parts.count >= 4, let year = Int(parts.last ?? ""), (1900...2100).contains(year) {
                 meta.year = year
             }
@@ -235,7 +241,9 @@ public enum SpotifyParser {
             var updated = track
             updated.album = updated.album ?? web.album
             updated.year = updated.year ?? web.year
-            updated.coverArtURL = updated.coverArtURL ?? web.coverArtURL
+            if embed.kind == .track || embed.kind == .album {
+                updated.coverArtURL = updated.coverArtURL ?? web.coverArtURL
+            }
             // Web per-track numbering and disc numbers come from album metadata (accurate across multi-disc sets),
             // whereas embed only has list position (`index + 1`).
             if let explicitTrack = web.trackNumbersByID[track.id] ?? (embed.kind == .track ? web.trackNumber : nil) {
@@ -347,6 +355,16 @@ public enum SpotifyParser {
             return String(html[range])
         }
         return nil
+    }
+
+    private static func decodeHTMLEntities(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&#x27;", with: "'")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
     }
 
     private static func largestImageURL(in entity: [String: Any]) -> URL? {

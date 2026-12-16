@@ -330,6 +330,79 @@ import DownlinkKit
         #expect(manager.tools?.ytDlp == bundled)
         #expect(!FileManager.default.fileExists(atPath: updated.executable.path))
     }
+
+    @MainActor
+    @Test func passesDistinctPerTrackCoverArtToTaggingAndLeavesNoExtraCoverFiles() async throws {
+        let dir = try TempDir()
+        let env = AppEnvironment(
+            home: dir.url,
+            stateRoot: dir.path("state"),
+            defaultDownloadDir: dir.path("downloads"),
+            node: dir.path("bin/node"),
+            ytDlp: dir.path("bin/yt-dlp"),
+            ffmpeg: dir.path("bin/ffmpeg")
+        )
+        try FileManager.default.createDirectory(at: dir.path("bin"), withIntermediateDirectories: true)
+        for tool in ["node", "yt-dlp", "ffmpeg"] {
+            try dir.executable("bin/\(tool)", printing: tool == "ffmpeg" ? "ffmpeg version 8.1.4" : "2026.12.12")
+        }
+
+        let t1 = SpotifyTrack(id: "c1", title: "Track One", artists: ["Artist 1"], album: "Album 1", durationMs: 180_000, coverArtURL: URL(string: "https://example.test/art-1.jpg"))
+        let t2 = SpotifyTrack(id: "c2", title: "Track Two", artists: ["Artist 2"], album: "Album 2", durationMs: 180_000, coverArtURL: URL(string: "https://example.test/art-2.png"))
+        let t3 = SpotifyTrack(id: "c3", title: "Track Three", artists: ["Artist 3"], album: "Album 3", durationMs: 180_000, coverArtURL: nil)
+
+        let taggedCovers = CoverRecorder()
+        let pipeline = MusicPipeline(
+            fetchCollection: { _ in SpotifyCollection(kind: .playlist, id: "pl", title: "Mix", subtitle: "Me", coverArtURL: URL(string: "https://example.test/playlist-mosaic.jpg"), tracks: [t1, t2, t3]) },
+            searchYouTube: { tr, _ in
+                [YouTubeCandidate(id: tr.id, title: tr.title, channel: "\(tr.primaryArtist) - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=\(tr.id)")!)]
+            },
+            downloadAudio: { _, staging, _, _ in
+                try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                let f = staging.appendingPathComponent("audio.m4a")
+                try Data("a".utf8).write(to: f)
+                return f
+            },
+            downloadCoverArt: { url, staging in
+                try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                let file = staging.appendingPathComponent("cover-\(url.lastPathComponent)")
+                try? Data(url.absoluteString.utf8).write(to: file)
+                return file
+            },
+            tagAndWrite: { _, cover, output, track, _, _ in
+                let coverPayload = cover.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                taggedCovers.record(track.id, coverPayload)
+                try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("tagged".utf8).write(to: output)
+            }
+        )
+
+        let settings = Settings(defaults: UserDefaults(suiteName: "test-\(UUID().uuidString)")!, defaultDownloadDir: env.defaultDownloadDir)
+        let manager = MusicManager(environment: env, settings: settings, pipeline: pipeline)
+        await manager.resolveTools()
+
+        let musicRoot = env.defaultDownloadDir.appendingPathComponent("Music", isDirectory: true)
+        manager.enqueueTracks([t1, t2, t3], to: musicRoot)
+        let settled = await waitUntilMain { manager.items.count == 3 && manager.items.allSatisfy { !$0.stage.isActive } }
+        #expect(settled)
+        #expect(manager.items.allSatisfy { $0.stage == .finished })
+
+        #expect(taggedCovers.value(for: "c1") == "https://example.test/art-1.jpg")
+        #expect(taggedCovers.value(for: "c2") == "https://example.test/art-2.png")
+        #expect(taggedCovers.value(for: "c3") == nil)
+
+        // Ensure no stray cover image files were left anywhere under musicRoot.
+        let enumerator = FileManager.default.enumerator(at: musicRoot, includingPropertiesForKeys: nil)
+        let files = (enumerator?.allObjects as? [URL] ?? []).filter { !$0.hasDirectoryPath }
+        #expect(files.allSatisfy { $0.pathExtension == "m4a" })
+    }
+}
+
+private final class CoverRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: String?] = [:]
+    func record(_ id: String, _ value: String?) { lock.withLock { entries[id] = value } }
+    func value(for id: String) -> String? { lock.withLock { entries[id] ?? nil } }
 }
 
 private final class ConcurrencyCounter: @unchecked Sendable {
