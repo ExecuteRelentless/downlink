@@ -245,7 +245,7 @@ import DownlinkKit
 }
 
 @Suite struct MusicPathAndFFmpegTests {
-    @Test func buildsSanitisedArtistAlbumTrackPath() {
+    @Test func buildsPathsForSingleTrackPlaylistAlbumAndArtist() {
         let root = URL(fileURLWithPath: "/tmp/Downloads/Downlink/Music", isDirectory: true)
         let track = SpotifyTrack(
             id: "t1",
@@ -257,8 +257,23 @@ import DownlinkKit
             durationMs: 200_000,
             coverArtURL: nil
         )
-        let url = MusicPath.destination(root: root, track: track, format: .m4a)
-        #expect(url.path == "/tmp/Downloads/Downlink/Music/AC-DC/Back- In -Black-/03 - Hello - World- Pt. 1-.m4a")
+
+        #expect(
+            MusicPath.destination(root: root, track: track, format: .m4a, placement: .singleTrack).path
+            == "/tmp/Downloads/Downlink/Music/AC-DC - Hello - World- Pt. 1-.m4a"
+        )
+        #expect(
+            MusicPath.destination(root: root, track: track, format: .m4a, placement: .playlist(name: "Road: Trip / Mix")).path
+            == "/tmp/Downloads/Downlink/Music/Road- Trip - Mix/AC-DC - Hello - World- Pt. 1-.m4a"
+        )
+        #expect(
+            MusicPath.destination(root: root, track: track, format: .m4a, placement: .album(name: "Back: In *Black*")).path
+            == "/tmp/Downloads/Downlink/Music/Back- In -Black-/03 - Hello - World- Pt. 1-.m4a"
+        )
+        #expect(
+            MusicPath.destination(root: root, track: track, format: .m4a, placement: .artist(name: "AC/DC")).path
+            == "/tmp/Downloads/Downlink/Music/AC-DC/AC-DC - Hello - World- Pt. 1-.m4a"
+        )
     }
 
     @Test func fallsBackWhenFieldsAreEmptyOrTraversal() {
@@ -273,8 +288,8 @@ import DownlinkKit
             durationMs: 120_000,
             coverArtURL: nil
         )
-        let url = MusicPath.destination(root: root, track: track, format: .mp3)
-        #expect(url.path == "/tmp/Music/Unknown Artist/Singles/Untitled Track.mp3")
+        let url = MusicPath.destination(root: root, track: track, format: .mp3, placement: .singleTrack)
+        #expect(url.path == "/tmp/Music/Unknown Artist - Untitled Track.mp3")
     }
 
     @Test func buildsCopyAACAndMP3FFmpegCommands() {
@@ -338,12 +353,15 @@ import DownlinkKit
             year: 2025,
             durationMs: 200_000
         )
-        let dest = MusicPath.destination(root: root, track: track, format: .m4a)
-        let components = dest.pathComponents.suffix(3) // Artist, Album, Filename
-        for component in components {
+        let albumDest = MusicPath.destination(root: root, track: track, format: .m4a, placement: .album(name: cjkAlbum))
+        for component in albumDest.pathComponents.suffix(2) {
             #expect(component.utf8.count <= 255, "\(component) is \(component.utf8.count) UTF-8 bytes")
         }
-        let unique = MusicPath.uniqueDestination(for: dest, exists: { $0 == dest })
+        let playlistDest = MusicPath.destination(root: root, track: track, format: .m4a, placement: .playlist(name: cjkAlbum))
+        for component in playlistDest.pathComponents.suffix(2) {
+            #expect(component.utf8.count <= 255, "\(component) is \(component.utf8.count) UTF-8 bytes")
+        }
+        let unique = MusicPath.uniqueDestination(for: playlistDest, exists: { $0 == playlistDest })
         #expect(unique.lastPathComponent.utf8.count <= 255)
         #expect(unique.lastPathComponent.hasSuffix(".m4a"))
     }

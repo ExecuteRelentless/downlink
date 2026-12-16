@@ -73,7 +73,7 @@ public struct AppEnvironment: Sendable {
     public var engineBackups: URL { stateRoot.appendingPathComponent("engine-backups", isDirectory: true) }
     /// Updated `yt-dlp` binaries installed into Application Support (`YtDlpStore`).
     public var ytDlpUpdates: URL { stateRoot.appendingPathComponent("yt-dlp-updates", isDirectory: true) }
-    /// Temporary staging directory for music downloads and tagging before moving to `<Artist>/<Album>/`.
+    /// Temporary staging directory for music downloads and tagging before moving to the final Music folder.
     public var musicStagingDir: URL { stateRoot.appendingPathComponent("music-staging", isDirectory: true) }
     /// Persisted list of Music items.
     public var musicQueueFile: URL { stateRoot.appendingPathComponent("music-queue.json") }

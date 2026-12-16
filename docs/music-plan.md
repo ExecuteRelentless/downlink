@@ -79,9 +79,13 @@ Verified live against `open.spotify.com`:
 ### D3. Output Paths & Drive Handling (`MusicPath`, `StagingPlanner`, `Relocator`)
 
 - **Default root:** `<downloadDir>/Music` (`~/Downloads/Downlink/Music` by default), or `<chosenDestination>` when the user picks a specific folder in Music view.
-- **Track file path:** `<musicRoot>/<sanitisedArtist>/<sanitisedAlbum>/<trackPrefix><sanitisedTitle>.<ext>` where `trackPrefix` is `"01 - "` when `trackNumber` is known (zero-padded to 2 digits), else `""`.
-- **Sanitisation:** Strips `/` and `\`, control characters, and FAT/exFAT-reserved `<>:"|?*` (reusing the same safe rules as `TorrentCopy` / `FinishedItemLocator`), handles empty segments (`"Unknown Artist"`, `"Unknown Album"`, `"Untitled Track"`), prevents `..` traversal, and avoids overwriting an existing file at target (`"Title 2.m4a"`).
-- **Drive & staging reuse:** Reuses `DestinationClassifier`, `WriteProbe`, and `DestinationChecks` (read-only/NTFS refusal, free-space check with 200 MB headroom, unreachable drive handling). Temp download (`yt-dlp`) and tagging (`ffmpeg`) happen in `<stateRoot>/music-staging/<id>/` so partial/untagged files never appear in the user's Music folder or trigger cloud-drive sync churn, then atomically move via `Relocator.move(_:to:)` into the final `<Artist>/<Album>/` path!
+- **Track file layout (`MusicPlacement`):**
+  - **Playlist link:** `<musicRoot>/<sanitisedPlaylist>/<Artist> - <Title>.<ext>`
+  - **Album link:** `<musicRoot>/<sanitisedAlbum>/<NN> - <Title>.<ext>` (`NN` = zero-padded real track number when known)
+  - **Artist link:** `<musicRoot>/<sanitisedArtist>/<Artist> - <Title>.<ext>`
+  - **Single track link:** `<musicRoot>/<Artist> - <Title>.<ext>` directly in `<musicRoot>`
+- **Sanitisation:** Strips `/` and `\`, control characters, and FAT/exFAT-reserved `<>:"|?*`, truncates by UTF-8 byte length (`<= 255` UTF-8 bytes on `Character` boundaries, leaving room for prefixes, `" N"` duplicate suffixes, and file extensions), prevents `..` traversal, and avoids overwriting an existing file (`"Title 2.m4a"`).
+- **Drive & staging reuse:** Reuses `DestinationClassifier`, `WriteProbe`, and `DestinationChecks` (read-only/NTFS refusal, free-space check with 200 MB headroom, unreachable drive handling). Temp download (`yt-dlp`) and tagging (`ffmpeg`) happen in `<stateRoot>/music-staging/<id>/` so partial/untagged files never appear in the user's Music folder or trigger cloud-drive sync churn, then atomically move via `Relocator.move(_:to:)` into the final path!
 
 ### D4. Transfer List Integration & Persistence (`MusicItem`, `MusicManager`, `TransferRow`)
 
@@ -136,7 +140,7 @@ Verified live against `open.spotify.com`:
 2. **YouTube search count:** `ytsearch8:<artist> <title>` (balances accuracy and speed).
 3. **Duration tolerance:** Reject matches whose duration differs from Spotify's by more than `max(30s, 35%)`.
 4. **Concurrent track downloads:** Max 3 tracks concurrently.
-5. **Default filename format:** `<NN> - <Title>.<ext>` (two-digit track number when known) inside `<Artist>/<Album>/`.
+5. **Default filename format:** Flat collection folders under `<musicRoot>/` (`<Playlist>/<Artist> - <Title>.<ext>`, `<Album>/<NN> - <Title>.<ext>`, `<Artist>/<Artist> - <Title>.<ext>`, or `<Artist> - <Title>.<ext>` directly for single tracks).
 6. **FFmpeg build strategy:** Build LGPLv2.1 static universal `ffmpeg` (`arm64` + `x86_64`, with `libmp3lame` and `AudioToolbox`) from pinned SHA-256-verified source tarballs (`ffmpeg-8.1.4.tar.xz` and `lame-3.100.tar.gz`) in `scripts/make-music-tools.sh`, cached by input hash in `~/Library/Caches/Downlink/build/music-tools/`.
 
 ---

@@ -155,7 +155,7 @@ private struct MusicSettingsSection: View {
                 Text("M4A (AAC, no re-encode when possible)").tag(MusicFormat.m4a)
                 Text("MP3 (320 kbps VBR)").tag(MusicFormat.mp3)
             }
-            Text("Music saves to Music/<Artist>/<Album>/ inside your Downloads folder.")
+            Text("Music saves single tracks in Music/, and playlists, albums, or artists into their own folder inside Music/.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

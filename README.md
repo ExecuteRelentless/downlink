@@ -88,7 +88,7 @@ All searches the 4 categories (games, movies, TV, anime) side by side and shows 
 
 ## Music
 
-Paste a Spotify link (track, album, playlist, or artist) in the Music view (toolbar or `⇧⌘M`) to resolve the track list from Spotify's public web pages without needing a Spotify account or API key. Each track is matched on YouTube by duration and official/Topic audio preference, downloaded with the bundled `yt-dlp`, and tagged (`title`, `artist`, `album`, `track`, `year`, cover art) with the bundled LGPL `ffmpeg`. Files default to M4A/AAC (stream-copied without re-encoding when possible), with an MP3 option in Settings, and save to `~/Downloads/Downlink/Music/<Artist>/<Album>/`. Download only music you have the rights to.
+Paste a Spotify link (track, album, playlist, or artist) in the Music view (toolbar or `⇧⌘M`) to resolve the track list from Spotify's public web pages without needing a Spotify account or API key. Each track is matched on YouTube by duration and official/Topic audio preference, downloaded with the bundled `yt-dlp`, and tagged (`title`, `artist`, `album`, `track`, `disc`, `year`, cover art) with the bundled LGPL `ffmpeg`. Files default to M4A/AAC (stream-copied without re-encoding when possible), with an MP3 option in Settings, and save to `~/Downloads/Downlink/Music/` (single tracks as `<Artist> - <Title>.<ext>`, playlists/artists in one folder as `<Artist> - <Title>.<ext>`, albums in one folder as `<NN> - <Title>.<ext>`). Download only music you have the rights to.
 
 ## Updating Downlink
 

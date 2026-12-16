@@ -120,6 +120,33 @@ import DownlinkKit
         #expect(reloaded[1].outputPath == "/tmp/Music/Kevin MacLeod/Calming/01 - Carefree.mp3")
     }
 
+    @Test func queueStoreDecodesLegacy140ItemsWithoutPlacementKey() throws {
+        let dir = try TempDir()
+        let file = dir.path("music-queue.json")
+        let legacyJSON = """
+        [
+          {
+            "addedAt": 0,
+            "destinationRoot": "/tmp/Music",
+            "format": "m4a",
+            "id": "music:t1:m4a",
+            "progress": 1,
+            "stage": "finished",
+            "track": {
+              "artists": ["Artist"],
+              "durationMs": 120000,
+              "id": "t1",
+              "title": "Song"
+            }
+          }
+        ]
+        """
+        try Data(legacyJSON.utf8).write(to: file)
+        let loaded = MusicQueueStore.load(from: file)
+        #expect(loaded.count == 1)
+        #expect(loaded[0].placement == .singleTrack)
+    }
+
     @Test func transferRowAndTextFormatMusicStatesCorrectly() {
         let track = SpotifyTrack(id: "t1", title: "Carefree", artists: ["Kevin MacLeod"], album: "Calming", trackNumber: 1, year: 2014, durationMs: 206_000)
         let noMatchItem = MusicItem(id: "m1", track: track, format: .m4a, destinationRoot: "/tmp/Music", stage: .noMatch)

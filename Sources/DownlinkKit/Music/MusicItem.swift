@@ -31,6 +31,7 @@ public struct MusicItem: Identifiable, Codable, Equatable, Sendable {
     public var track: SpotifyTrack
     public var format: MusicFormat
     public var destinationRoot: String
+    public var placement: MusicPlacement
     public var stage: MusicStage
     public var progress: Double
     public var error: String?
@@ -46,6 +47,7 @@ public struct MusicItem: Identifiable, Codable, Equatable, Sendable {
         track: SpotifyTrack,
         format: MusicFormat,
         destinationRoot: String,
+        placement: MusicPlacement = .singleTrack,
         stage: MusicStage = .queued,
         progress: Double = 0,
         error: String? = nil,
@@ -60,6 +62,7 @@ public struct MusicItem: Identifiable, Codable, Equatable, Sendable {
         self.track = track
         self.format = format
         self.destinationRoot = destinationRoot
+        self.placement = placement
         self.stage = stage
         self.progress = progress
         self.error = error
@@ -69,6 +72,24 @@ public struct MusicItem: Identifiable, Codable, Equatable, Sendable {
         self.fileSizeBytes = fileSizeBytes
         self.addedAt = addedAt
         self.completedAt = completedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        track = try c.decode(SpotifyTrack.self, forKey: .track)
+        format = try c.decode(MusicFormat.self, forKey: .format)
+        destinationRoot = try c.decode(String.self, forKey: .destinationRoot)
+        placement = try c.decodeIfPresent(MusicPlacement.self, forKey: .placement) ?? .singleTrack
+        stage = try c.decode(MusicStage.self, forKey: .stage)
+        progress = try c.decode(Double.self, forKey: .progress)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        outputPath = try c.decodeIfPresent(String.self, forKey: .outputPath)
+        youtubeURL = try c.decodeIfPresent(String.self, forKey: .youtubeURL)
+        youtubeTitle = try c.decodeIfPresent(String.self, forKey: .youtubeTitle)
+        fileSizeBytes = try c.decodeIfPresent(Int64.self, forKey: .fileSizeBytes)
+        addedAt = try c.decode(Date.self, forKey: .addedAt)
+        completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
     }
 
     public static func makeID(trackID: String, format: MusicFormat) -> String {

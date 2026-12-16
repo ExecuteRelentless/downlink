@@ -14,7 +14,24 @@ public enum MusicFormat: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Safe filename and `<root>/<Artist>/<Album>/<NN> - <Title>.<ext>` destination resolution.
+public enum MusicPlacement: Codable, Equatable, Hashable, Sendable {
+    case singleTrack
+    case album(name: String)
+    case playlist(name: String)
+    case artist(name: String)
+
+    public static func from(collection: SpotifyCollection?) -> MusicPlacement {
+        guard let collection else { return .singleTrack }
+        return switch collection.kind {
+        case .track: .singleTrack
+        case .album: .album(name: collection.title)
+        case .playlist: .playlist(name: collection.title)
+        case .artist: .artist(name: collection.title)
+        }
+    }
+}
+
+/// Safe filename and layout resolution inside the chosen Music folder.
 public enum MusicPath {
     private static let maxFilenameUTF8Bytes = 255
     private static let reservedDuplicateSuffixBytes = 12
@@ -37,18 +54,42 @@ public enum MusicPath {
         return cleaned.isEmpty ? truncateUTF8(fallback, maxBytes: maxUTF8Bytes) : cleaned
     }
 
-    public static func destination(root: URL, track: SpotifyTrack, format: MusicFormat) -> URL {
-        let artistFolder = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist", maxUTF8Bytes: 240)
-        let albumFolder = sanitiseComponent(track.album ?? "Singles", fallback: "Singles", maxUTF8Bytes: 240)
-        let prefix = (track.trackNumber.flatMap { $0 > 0 ? String(format: "%02d - ", $0) : nil }) ?? ""
+    public static func destination(
+        root: URL,
+        track: SpotifyTrack,
+        format: MusicFormat,
+        placement: MusicPlacement = .singleTrack
+    ) -> URL {
         let extPart = ".\(format.fileExtension)"
+        let folder: URL
+        let prefix: String
+
+        switch placement {
+        case .singleTrack:
+            folder = root
+            let artistPart = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist", maxUTF8Bytes: 80)
+            prefix = "\(artistPart) - "
+        case .playlist(let name):
+            let folderName = sanitiseComponent(name, fallback: "Playlist", maxUTF8Bytes: 240)
+            folder = root.appendingPathComponent(folderName, isDirectory: true)
+            let artistPart = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist", maxUTF8Bytes: 80)
+            prefix = "\(artistPart) - "
+        case .artist(let name):
+            let fallbackArtist = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist", maxUTF8Bytes: 240)
+            let folderName = sanitiseComponent(name, fallback: fallbackArtist, maxUTF8Bytes: 240)
+            folder = root.appendingPathComponent(folderName, isDirectory: true)
+            let artistPart = sanitiseComponent(track.primaryArtist, fallback: "Unknown Artist", maxUTF8Bytes: 80)
+            prefix = "\(artistPart) - "
+        case .album(let name):
+            let rawAlbum = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (track.album ?? "Singles") : name
+            let folderName = sanitiseComponent(rawAlbum, fallback: "Singles", maxUTF8Bytes: 240)
+            folder = root.appendingPathComponent(folderName, isDirectory: true)
+            prefix = (track.trackNumber.flatMap { $0 > 0 ? String(format: "%02d - ", $0) : nil }) ?? ""
+        }
+
         let titleBudget = max(16, maxFilenameUTF8Bytes - prefix.utf8.count - extPart.utf8.count - reservedDuplicateSuffixBytes)
         let titlePart = sanitiseComponent(track.title, fallback: "Untitled Track", maxUTF8Bytes: titleBudget)
-        let fileStem = prefix + titlePart
-        return root
-            .appendingPathComponent(artistFolder, isDirectory: true)
-            .appendingPathComponent(albumFolder, isDirectory: true)
-            .appendingPathComponent("\(fileStem)\(extPart)", isDirectory: false)
+        return folder.appendingPathComponent("\(prefix)\(titlePart)\(extPart)", isDirectory: false)
     }
 
     public static func uniqueDestination(

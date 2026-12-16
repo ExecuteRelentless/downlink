@@ -7,7 +7,7 @@ extension AppModel {
     }
 
     /// Validates destination drive reachability, permissions, and free space, then queues Music tracks.
-    public func downloadMusic(_ tracks: [SpotifyTrack], to destination: URL? = nil) async -> Bool {
+    public func downloadMusic(_ tracks: [SpotifyTrack], collection: SpotifyCollection? = nil, to destination: URL? = nil) async -> Bool {
         guard !tracks.isEmpty else { return false }
         let explicit = destination != nil
         var target = (destination ?? defaultMusicDir).standardizedFileURL
@@ -62,7 +62,7 @@ extension AppModel {
         }
 
         if explicit { noteRecent(target) }
-        music.enqueueTracks(tracks, to: target)
+        music.enqueueTracks(tracks, to: target, collection: collection)
         return true
     }
 

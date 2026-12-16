@@ -83,7 +83,7 @@ import DownlinkKit
         }
         #expect(collection.tracks.count == 2)
 
-        manager.enqueueTracks(collection.tracks, to: env.defaultDownloadDir.appendingPathComponent("Music", isDirectory: true))
+        manager.enqueueTracks(collection.tracks, to: env.defaultDownloadDir.appendingPathComponent("Music", isDirectory: true), collection: collection)
         let settled = await waitUntilMain {
             manager.items.count == 2 && manager.items.allSatisfy { !$0.stage.isActive }
         }
@@ -92,7 +92,7 @@ import DownlinkKit
         let item1 = try #require(manager.items.first { $0.track.id == "t1" })
         #expect(item1.stage == .finished)
         let expectedOut = env.defaultDownloadDir
-            .appendingPathComponent("Music/Artist A/Album A/01 - Good Track.m4a").path
+            .appendingPathComponent("Music/Test Mix/Artist A - Good Track.m4a").path
         #expect(item1.outputPath == expectedOut)
         #expect(FileManager.default.fileExists(atPath: expectedOut))
 

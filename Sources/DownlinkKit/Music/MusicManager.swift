@@ -287,10 +287,11 @@ public final class MusicManager {
         items.map { $0.transferRow(missing: missingIDs.contains($0.id)) }
     }
 
-    public func enqueueTracks(_ tracks: [SpotifyTrack], to destinationRoot: URL) {
+    public func enqueueTracks(_ tracks: [SpotifyTrack], to destinationRoot: URL, collection: SpotifyCollection? = nil) {
         guard !tracks.isEmpty else { return }
         let rootPath = destinationRoot.standardizedFileURL.path
         let chosenFormat = format
+        let placement = MusicPlacement.from(collection: collection)
         var changed = false
 
         for track in tracks {
@@ -302,6 +303,7 @@ public final class MusicManager {
                 }
                 items[existingIndex].track = track
                 items[existingIndex].destinationRoot = rootPath
+                items[existingIndex].placement = placement
                 items[existingIndex].stage = .queued
                 items[existingIndex].progress = 0
                 items[existingIndex].error = nil
@@ -311,7 +313,8 @@ public final class MusicManager {
                     id: id,
                     track: track,
                     format: chosenFormat,
-                    destinationRoot: rootPath
+                    destinationRoot: rootPath,
+                    placement: placement
                 ))
                 changed = true
             }
@@ -519,7 +522,7 @@ public final class MusicManager {
             try Task.checkCancellation()
 
             let rootURL = URL(fileURLWithPath: item.destinationRoot, isDirectory: true)
-            let desired = MusicPath.destination(root: rootURL, track: item.track, format: item.format)
+            let desired = MusicPath.destination(root: rootURL, track: item.track, format: item.format, placement: item.placement)
             let finalURL = try await Task.detached {
                 try MusicPath.moveToUniqueDestination(from: stagedOutput, desired: desired)
             }.value

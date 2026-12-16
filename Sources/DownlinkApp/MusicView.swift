@@ -225,7 +225,7 @@ private struct CollectionLoadedView: View {
                 Button {
                     let tracks = selectedTracks
                     Task {
-                        if await model.downloadMusic(tracks, to: destination) {
+                        if await model.downloadMusic(tracks, collection: collection, to: destination) {
                             ui.mainMode = .transfers
                         }
                     }
