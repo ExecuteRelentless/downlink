@@ -7,7 +7,6 @@ struct MusicView: View {
     @Environment(\.windowState) private var ui
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var fieldFocused: Bool
-    @State private var destination: URL?
     @State private var selectedTrackIDs: Set<String> = []
 
     var body: some View {
@@ -34,7 +33,11 @@ struct MusicView: View {
                         Text("Download to:")
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                        DestinationPicker(destination: $destination, defaultLabel: "Music folder (default)")
+                        DestinationPicker(
+                            destination: $music.destination,
+                            defaultLabel: "Music folder (default)",
+                            defaultDirectoryURL: model.defaultMusicDir
+                        )
                     }
                     Spacer(minLength: 0)
                 }
@@ -57,8 +60,8 @@ struct MusicView: View {
             fieldFocused = true
             syncSelection(for: model.music.fetchPhase)
         }
-        .onChange(of: model.music.fetchPhase) { _, phase in
-            syncSelection(for: phase)
+        .onChange(of: phaseTag) { _, _ in
+            syncSelection(for: model.music.fetchPhase)
         }
     }
 
@@ -117,8 +120,7 @@ struct MusicView: View {
             } else {
                 CollectionLoadedView(
                     collection: collection,
-                    selectedTrackIDs: $selectedTrackIDs,
-                    destination: destination
+                    selectedTrackIDs: $selectedTrackIDs
                 )
             }
         }
@@ -128,7 +130,6 @@ struct MusicView: View {
 private struct CollectionLoadedView: View {
     let collection: SpotifyCollection
     @Binding var selectedTrackIDs: Set<String>
-    let destination: URL?
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
 
@@ -165,6 +166,7 @@ private struct CollectionLoadedView: View {
                     SpotifyTrackRow(
                         index: index + 1,
                         track: track,
+                        showArtwork: collection.kind == .playlist || collection.kind == .artist,
                         selected: Binding(
                             get: { selectedTrackIDs.contains(track.id) },
                             set: { on in
@@ -223,8 +225,9 @@ private struct CollectionLoadedView: View {
 
                 Button {
                     let tracks = selectedTracks
+                    let chosenDestination = model.music.destination
                     Task {
-                        if await model.downloadMusic(tracks, to: destination) {
+                        if await model.downloadMusic(tracks, collection: collection, to: chosenDestination) {
                             ui.mainMode = .transfers
                         }
                     }
@@ -245,6 +248,7 @@ private struct CollectionLoadedView: View {
 private struct SpotifyTrackRow: View {
     let index: Int
     let track: SpotifyTrack
+    let showArtwork: Bool
     @Binding var selected: Bool
 
     var body: some View {
@@ -259,6 +263,10 @@ private struct SpotifyTrackRow: View {
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 24, alignment: .trailing)
                 .fixedSize()
+
+            if showArtwork {
+                CoverArtView(url: track.coverArtURL, size: 28)
+            }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
@@ -347,6 +355,7 @@ struct CoverArtView: View {
                         placeholder
                     }
                 }
+                .id(url)
             } else {
                 placeholder
             }

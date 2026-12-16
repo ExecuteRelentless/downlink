@@ -80,6 +80,8 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Finds peers on your local network.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Downloads and saves files to folders you choose on external drives.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

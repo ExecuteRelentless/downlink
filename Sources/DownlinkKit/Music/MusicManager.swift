@@ -18,6 +18,8 @@ public enum YtDlpUpdatePhase: Equatable, Sendable {
 /// Injectable side-effect closures for `MusicManager` so unit tests run offline with fakes.
 public struct MusicPipeline: Sendable {
     public var fetchCollection: @Sendable (SpotifyLink) async throws -> SpotifyCollection
+    public var enrichTrackArtwork: @Sendable ([SpotifyTrack], Duration, @Sendable @escaping ([Int: URL]) async -> Void) async throws -> [Int: URL]
+    public var fetchTrackCoverArtURL: @Sendable (String) async -> URL?
     public var searchYouTube: @Sendable (SpotifyTrack, MusicTools) async throws -> [YouTubeCandidate]
     public var downloadAudio: @Sendable (URL, URL, MusicTools, @Sendable @escaping (Double) -> Void) async throws -> URL
     public var downloadCoverArt: @Sendable (URL, URL) async -> URL?
@@ -25,10 +27,17 @@ public struct MusicPipeline: Sendable {
     public var ytDlpLatestFetch: @Sendable () async throws -> Data
     public var ytDlpDownload: @Sendable (URL) async throws -> Data
     public var ytDlpSelfTest: @Sendable (URL, YtDlpVersion) async -> String?
+    public var isDestinationReachable: @Sendable (String) async -> Bool
 
     public init(
         fetchCollection: @escaping @Sendable (SpotifyLink) async throws -> SpotifyCollection = {
             try await SpotifyClient().fetchCollection(for: $0)
+        },
+        enrichTrackArtwork: @escaping @Sendable ([SpotifyTrack], Duration, @Sendable @escaping ([Int: URL]) async -> Void) async throws -> [Int: URL] = { tracks, budget, onBatch in
+            try await SpotifyClient().enrichMissingTrackArtworkMap(in: tracks, timeBudget: budget, onBatch: onBatch)
+        },
+        fetchTrackCoverArtURL: @escaping @Sendable (String) async -> URL? = { trackID in
+            try? await SpotifyClient().fetchTrackCoverArtURL(forTrackID: trackID)
         },
         searchYouTube: @escaping @Sendable (SpotifyTrack, MusicTools) async throws -> [YouTubeCandidate] = {
             try await MusicRunner.searchYouTube(track: $0, tools: $1)
@@ -44,9 +53,14 @@ public struct MusicPipeline: Sendable {
         },
         ytDlpLatestFetch: @escaping @Sendable () async throws -> Data = YtDlpUpdateCheck.fetchRelease,
         ytDlpDownload: @escaping @Sendable (URL) async throws -> Data = YtDlpUpdateInstaller.defaultDownload,
-        ytDlpSelfTest: @escaping @Sendable (URL, YtDlpVersion) async -> String? = YtDlpUpdateInstaller.defaultSelfTest
+        ytDlpSelfTest: @escaping @Sendable (URL, YtDlpVersion) async -> String? = YtDlpUpdateInstaller.defaultSelfTest,
+        isDestinationReachable: @escaping @Sendable (String) async -> Bool = { path in
+            await Self.defaultIsDestinationReachable(path)
+        }
     ) {
         self.fetchCollection = fetchCollection
+        self.enrichTrackArtwork = enrichTrackArtwork
+        self.fetchTrackCoverArtURL = fetchTrackCoverArtURL
         self.searchYouTube = searchYouTube
         self.downloadAudio = downloadAudio
         self.downloadCoverArt = downloadCoverArt
@@ -54,6 +68,20 @@ public struct MusicPipeline: Sendable {
         self.ytDlpLatestFetch = ytDlpLatestFetch
         self.ytDlpDownload = ytDlpDownload
         self.ytDlpSelfTest = ytDlpSelfTest
+        self.isDestinationReachable = isDestinationReachable
+    }
+
+    public static func defaultIsDestinationReachable(
+        _ path: String,
+        mountedVolumes: @escaping @Sendable () -> [String] = { Volumes.mounted().map(\.mountPath) }
+    ) async -> Bool {
+        let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
+        // Fast-path boot disk paths outside /Volumes so hung network shares never stall downloads.
+        guard normalized == "/Volumes" || normalized.hasPrefix("/Volumes/") else {
+            return true
+        }
+        let mounted = await Task.detached { mountedVolumes() }.value
+        return EngineDirResolver.isReachable(normalized, mounted: mounted)
     }
 
     public static let live = MusicPipeline()
@@ -68,10 +96,27 @@ public final class MusicManager {
     public let settings: Settings
     @ObservationIgnored private let pipeline: MusicPipeline
 
-    public var linkInput = ""
+    public var linkInput = "" {
+        didSet {
+            if linkInput != oldValue {
+                artworkTask?.cancel()
+                artworkTask = nil
+            }
+        }
+    }
     public private(set) var fetchPhase: MusicFetchPhase = .idle
     public var format: MusicFormat {
         didSet { settings.musicFormat = format }
+    }
+    public var destination: URL? {
+        didSet {
+            let normalized = destination.map { URL(fileURLWithPath: $0.standardizedFileURL.path, isDirectory: true) }
+            if normalized != destination {
+                destination = normalized
+                return
+            }
+            settings.musicDestination = normalized
+        }
     }
 
     public private(set) var items: [MusicItem] = []
@@ -92,6 +137,7 @@ public final class MusicManager {
     }
 
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
     @ObservationIgnored private var fetchToken: UUID?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     @ObservationIgnored private var workers: [String: WorkerSlot] = [:]
@@ -104,6 +150,7 @@ public final class MusicManager {
         self.settings = settings
         self.pipeline = pipeline
         self.format = settings.musicFormat
+        self.destination = settings.musicDestination
         self.items = MusicQueueStore.load(from: environment.musicQueueFile)
     }
 
@@ -247,6 +294,8 @@ public final class MusicManager {
         }
 
         fetchTask?.cancel()
+        artworkTask?.cancel()
+        artworkTask = nil
         fetchPhase = .loading
         let token = UUID()
         fetchToken = token
@@ -257,6 +306,7 @@ public final class MusicManager {
                 let collection = try await fetchCollection(link)
                 guard let self, self.fetchToken == token else { return }
                 self.fetchPhase = .loaded(collection)
+                self.startArtworkEnrichment(for: collection, token: token)
             } catch is CancellationError {
                 // Superseded or cancelled by user.
             } catch {
@@ -268,9 +318,45 @@ public final class MusicManager {
         await task.value
     }
 
+    private func startArtworkEnrichment(for collection: SpotifyCollection, token: UUID) {
+        guard collection.tracks.contains(where: { $0.coverArtURL == nil && !$0.id.contains("-") }) else { return }
+        let enrich = pipeline.enrichTrackArtwork
+        artworkTask = Task { [weak self] in
+            do {
+                let finalMap = try await enrich(collection.tracks, .seconds(12)) { [weak self] batch in
+                    await MainActor.run {
+                        self?.applyArtworkBatch(batch, token: token)
+                    }
+                }
+                guard let self else { return }
+                self.applyArtworkBatch(finalMap, token: token)
+            } catch is CancellationError {
+                // Cancelled when a new link was pasted or fetch cancelled.
+            } catch {
+                // Best-effort UI preview enrichment; download time resolves any remaining nil art.
+            }
+        }
+    }
+
+    private func applyArtworkBatch(_ batch: [Int: URL], token: UUID) {
+        guard !batch.isEmpty,
+              fetchToken == token,
+              case .loaded(var current) = fetchPhase else { return }
+        var changed = false
+        for (idx, url) in batch where current.tracks.indices.contains(idx) && current.tracks[idx].coverArtURL == nil {
+            current.tracks[idx].coverArtURL = url
+            changed = true
+        }
+        if changed {
+            fetchPhase = .loaded(current)
+        }
+    }
+
     public func cancelFetch() {
         fetchTask?.cancel()
+        artworkTask?.cancel()
         fetchTask = nil
+        artworkTask = nil
         fetchToken = nil
         if case .loading = fetchPhase {
             fetchPhase = .idle
@@ -287,10 +373,11 @@ public final class MusicManager {
         items.map { $0.transferRow(missing: missingIDs.contains($0.id)) }
     }
 
-    public func enqueueTracks(_ tracks: [SpotifyTrack], to destinationRoot: URL) {
+    public func enqueueTracks(_ tracks: [SpotifyTrack], to destinationRoot: URL, collection: SpotifyCollection? = nil) {
         guard !tracks.isEmpty else { return }
         let rootPath = destinationRoot.standardizedFileURL.path
         let chosenFormat = format
+        let placement = MusicPlacement.from(collection: collection)
         var changed = false
 
         for track in tracks {
@@ -302,6 +389,7 @@ public final class MusicManager {
                 }
                 items[existingIndex].track = track
                 items[existingIndex].destinationRoot = rootPath
+                items[existingIndex].placement = placement
                 items[existingIndex].stage = .queued
                 items[existingIndex].progress = 0
                 items[existingIndex].error = nil
@@ -311,7 +399,8 @@ public final class MusicManager {
                     id: id,
                     track: track,
                     format: chosenFormat,
-                    destinationRoot: rootPath
+                    destinationRoot: rootPath,
+                    placement: placement
                 ))
                 changed = true
             }
@@ -420,6 +509,7 @@ public final class MusicManager {
 
     public func shutdown() {
         fetchTask?.cancel()
+        artworkTask?.cancel()
         updateTask?.cancel()
         for slot in workers.values { slot.task.cancel() }
         workers.removeAll()
@@ -472,6 +562,7 @@ public final class MusicManager {
         }
 
         do {
+            try await ensureDestinationConnected(item.destinationRoot)
             try Task.checkCancellation()
             let candidates = try await pipeline.searchYouTube(item.track, tools)
             try Task.checkCancellation()
@@ -496,8 +587,21 @@ public final class MusicManager {
             }
 
             async let coverTask: URL? = {
-                guard let url = item.track.coverArtURL else { return nil }
-                return await pipeline.downloadCoverArt(url, staging)
+                var artURL = item.track.coverArtURL
+                if artURL == nil {
+                    artURL = await pipeline.fetchTrackCoverArtURL(item.track.id)
+                    if let resolved = artURL {
+                        await MainActor.run { [weak self] in
+                            self?.updateWorkerItem(item.id, token: token) {
+                                if $0.track.coverArtURL == nil {
+                                    $0.track.coverArtURL = resolved
+                                }
+                            }
+                        }
+                    }
+                }
+                guard let artURL else { return nil }
+                return await pipeline.downloadCoverArt(artURL, staging)
             }()
 
             let downloaded = try await pipeline.downloadAudio(match.url, staging, tools) { [weak self] fraction in
@@ -519,7 +623,8 @@ public final class MusicManager {
             try Task.checkCancellation()
 
             let rootURL = URL(fileURLWithPath: item.destinationRoot, isDirectory: true)
-            let desired = MusicPath.destination(root: rootURL, track: item.track, format: item.format)
+            let desired = MusicPath.destination(root: rootURL, track: item.track, format: item.format, placement: item.placement)
+            try await ensureDestinationConnected(item.destinationRoot)
             let finalURL = try await Task.detached {
                 try MusicPath.moveToUniqueDestination(from: stagedOutput, desired: desired)
             }.value
@@ -581,7 +686,21 @@ public final class MusicManager {
         return environment.musicStagingDir.appendingPathComponent(safe, isDirectory: true)
     }
 
+    private func ensureDestinationConnected(_ path: String) async throws {
+        guard await pipeline.isDestinationReachable(path) else {
+            let drive = DestinationText.driveName(ofPath: path) ?? URL(fileURLWithPath: path).lastPathComponent
+            throw MusicDestinationDisconnectedError(drive: drive)
+        }
+    }
+
     private func cleanupStaging(for id: String) {
         try? FileManager.default.removeItem(at: stagingDir(for: id))
+    }
+}
+
+private struct MusicDestinationDisconnectedError: LocalizedError {
+    let drive: String
+    var errorDescription: String? {
+        "\(DestinationText.quoted(drive)) isn't connected. Connect it and retry."
     }
 }

@@ -96,6 +96,7 @@ final class MainWindowState {
         panel.title = "Open Torrent File"
         panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
         panel.allowsMultipleSelection = true
+        panel.canCreateDirectories = true
         let choice = DestinationChoice()
         panel.accessoryView = NSHostingView(rootView: DestinationAccessory(choice: choice))
         panel.isAccessoryViewDisclosed = true
@@ -129,8 +130,10 @@ final class MainWindowState {
         case .file(let url), .folder(let url, _): NSWorkspace.shared.activateFileViewerSelecting([url])
         case .missing:
             let folder = model.folder(for: row)
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(folder)
+            if model.isConnected(folder) {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(folder)
+            }
         }
     }
 

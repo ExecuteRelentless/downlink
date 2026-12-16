@@ -7,7 +7,7 @@ extension AppModel {
     }
 
     /// Validates destination drive reachability, permissions, and free space, then queues Music tracks.
-    public func downloadMusic(_ tracks: [SpotifyTrack], to destination: URL? = nil) async -> Bool {
+    public func downloadMusic(_ tracks: [SpotifyTrack], collection: SpotifyCollection? = nil, to destination: URL? = nil) async -> Bool {
         guard !tracks.isEmpty else { return false }
         let explicit = destination != nil
         var target = (destination ?? defaultMusicDir).standardizedFileURL
@@ -22,11 +22,14 @@ extension AppModel {
             ))
             return false
         }
+        var fallbackNotice: String?
         if !explicit, !EngineDirResolver.isReachable(target.path, mounted: mounted) {
             target = environment.defaultDownloadDir.appendingPathComponent("Music", isDirectory: true)
+            if let drive = DestinationText.driveName(ofPath: defaultMusicDir.path) {
+                fallbackNotice = "\(DestinationText.quoted(drive)) isn't connected, so this download went to \(DestinationText.homeRelative(target.path, home: environment.home))."
+            }
         }
 
-        try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         let info = await inspect(target)
         if info.isOnlineRoot {
             _ = await ask(DriveAlert(
@@ -40,7 +43,8 @@ extension AppModel {
         // Rough size estimate (~6 MB per track) for pre-flight space check.
         let estimatedBytes = Int64(tracks.count) * 6_000_000
         let facts = TorrentFacts(name: "Music", totalBytes: estimatedBytes)
-        let findings = DestinationChecks.preAdd(info, facts: facts)
+        let staging = info.isStaged ? await inspect(environment.musicStagingDir) : nil
+        let findings = DestinationChecks.preAdd(info, facts: facts, staging: staging)
         if let refusal = findings.first(where: \.isRefusal) {
             _ = await ask(refusal.alert)
             return false
@@ -61,8 +65,9 @@ extension AppModel {
             return false
         }
 
+        if let fallbackNotice { notice = fallbackNotice }
         if explicit { noteRecent(target) }
-        music.enqueueTracks(tracks, to: target)
+        music.enqueueTracks(tracks, to: target, collection: collection)
         return true
     }
 
