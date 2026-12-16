@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import DownlinkKit
@@ -138,19 +139,14 @@ struct MusicLiveSmokeTests {
             #expect(file.lastPathComponent.contains(" - "))
         }
 
-        // Extract embedded cover art from both audio files and confirm they are valid and distinct bytes.
+        // Verify Finder / CoreAudio embedded artwork & metadata via AVFoundation, confirming each track has distinct album art.
         var extractedCovers: [Data] = []
-        for (i, item) in manager.items.enumerated() {
+        for item in manager.items {
             let outPath = try #require(item.outputPath)
-            let extracted = dir.path("extracted-\(i).jpg")
-            let extractResult = try await ProcessRunner.run(
-                StagedMusicTools.ffmpeg,
-                ["-y", "-i", outPath, "-an", "-vcodec", "copy", extracted.path],
-                environment: ["PATH": "/usr/bin:/bin"],
-                timeout: .seconds(15)
-            )
-            #expect(extractResult.exitCode == 0, "extract failed: \(extractResult.outputTail)")
-            let imgData = try Data(contentsOf: extracted)
+            let asset = AVURLAsset(url: URL(fileURLWithPath: outPath))
+            let metadata = try await asset.load(.commonMetadata)
+            let artItem = try #require(metadata.first { $0.commonKey == .commonKeyArtwork })
+            let imgData = try #require(try await artItem.load(.dataValue))
             #expect(imgData.count > 1000)
             extractedCovers.append(imgData)
         }
