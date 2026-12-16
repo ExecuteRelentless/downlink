@@ -54,6 +54,7 @@ struct SettingsView: View {
                 Toggle("Show transfer speeds on the Dock icon", isOn: $model.dockBadge)
                 Toggle("Play a sound when a download finishes", isOn: $model.completionSound)
             }
+            MusicSettingsSection()
             AppUpdateSection()
             EngineSection()
         }
@@ -139,5 +140,85 @@ private struct EngineSection: View {
             return "torlink \(upcoming) is out. It arrives with the next Downlink update."
         }
         return "No newer torlink was found."
+    }
+}
+
+private struct MusicSettingsSection: View {
+    @Environment(\.appModel) private var model
+    @State private var checking = false
+    @State private var checked = false
+
+    var body: some View {
+        @Bindable var music = model.music
+        Section {
+            Picker("Music format", selection: $music.format) {
+                Text("M4A (AAC, no re-encode when possible)").tag(MusicFormat.m4a)
+                Text("MP3 (320 kbps VBR)").tag(MusicFormat.mp3)
+            }
+            Text("Music saves to Music/<Artist>/<Album>/ inside your Downloads folder.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            LabeledContent("Music tools") {
+                Text(toolsLine)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            HStack(spacing: 8) {
+                Button(checking ? "Checking…" : "Check yt-dlp") {
+                    checking = true
+                    Task {
+                        await music.checkYtDlpUpdate(force: true)
+                        checking = false
+                        checked = true
+                    }
+                }
+                .disabled(checking || music.tools == nil || model.environment.ytDlpDeveloperOverride || music.ytDlpUpdatePhase == .running)
+                if let offer = music.availableYtDlpUpdate {
+                    Button(music.ytDlpUpdatePhase == .running ? "Updating…" : "Update yt-dlp (\(offer.version.description))") {
+                        Task { await music.runYtDlpUpdate() }
+                    }
+                    .disabled(music.ytDlpUpdatePhase == .running)
+                }
+                if music.activeYtDlpOrigin == .update {
+                    Button("Revert to Built-In") {
+                        Task { await music.revertYtDlpToBuiltIn() }
+                    }
+                    .disabled(music.ytDlpUpdatePhase == .running || music.hasActiveWorkers)
+                }
+            }
+            if let statusLine {
+                Text(statusLine)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var toolsLine: String {
+        guard let tools = model.music.tools else { return "Not available" }
+        let ytdlp = tools.ytDlpVersion.map(\.description) ?? "unknown"
+        let origin = model.environment.ytDlpDeveloperOverride ? " (developer)" : model.music.activeYtDlpOrigin == .update ? " (updated)" : ""
+        let ff = tools.ffmpegVersion ?? "unknown"
+        return "yt-dlp \(ytdlp)\(origin) · FFmpeg \(ff)"
+    }
+
+    private var statusLine: String? {
+        if model.environment.ytDlpDeveloperOverride { return "DOWNLINK_YTDLP is set, so yt-dlp updates are off." }
+        switch model.music.ytDlpUpdatePhase {
+        case .running: return "Downloading and checking yt-dlp…"
+        case .failed(let msg): return "yt-dlp update failed: \(msg)"
+        case .rejected(let reason): return "That yt-dlp update failed self-test (\(reason)) and was kept out."
+        case .idle: break
+        }
+        if model.music.activeYtDlpOrigin == .update && model.music.hasActiveWorkers {
+            return "Finish or cancel active music downloads before reverting yt-dlp."
+        }
+        guard checked, !checking else { return nil }
+        if let offer = model.music.availableYtDlpUpdate {
+            return "yt-dlp \(offer.version) is available."
+        }
+        return "yt-dlp is up to date."
     }
 }

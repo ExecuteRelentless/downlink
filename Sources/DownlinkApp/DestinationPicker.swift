@@ -30,6 +30,7 @@ struct DestinationMenuItems: View {
 /// caption under it: free space, the online-drive note, or a speed hint.
 struct DestinationPicker: View {
     @Binding var destination: URL?
+    var defaultLabel: String = "Downloads folder (default)"
     @Environment(\.appModel) private var model
 
     private enum Choice: Hashable { case standard, folder(URL), choose }
@@ -45,7 +46,7 @@ struct DestinationPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Picker("Download to", selection: Binding(get: { destination.map(Choice.folder) ?? .standard }, set: pick)) {
-                Label("Downloads folder (default)", systemImage: Destinations.symbol(model.downloadDir, model)).tag(Choice.standard)
+                Label(defaultLabel, systemImage: Destinations.symbol(model.downloadDir, model)).tag(Choice.standard)
                 ForEach(folders, id: \.self) { url in
                     Label(Destinations.menuName(url, model), systemImage: Destinations.symbol(url, model))
                         .tag(Choice.folder(url))

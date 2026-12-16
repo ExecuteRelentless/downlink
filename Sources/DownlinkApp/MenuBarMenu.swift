@@ -26,7 +26,8 @@ struct MenuBarMenu: View {
         Text(summary(downloading: downloading, moving: moving))
         Divider()
         Button("Open Downlink") { show("main") }
-        Button("Find Torrents…") { ui.showingSearch = true; show("main") }
+        Button("Find Torrents…") { ui.mainMode = .search; show("main") }
+        Button("Music…") { ui.mainMode = .music; show("main") }
         Divider()
         Button("Pause All") { model.apply(.pause, to: ids) }.disabled(!model.can(.pause, ids))
         Button("Resume All") { model.apply(.resume, to: ids) }.disabled(!model.can(.resume, ids))

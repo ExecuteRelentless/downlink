@@ -25,6 +25,7 @@ if pgrep -f 'Downlink \(Debug\)\.app/Contents/MacOS/Downlink' >/dev/null || pgre
 fi
 
 engine="$(ARCHS="$archs" "$root/scripts/make-engine.sh")"
+music_tools="$(ARCHS="$archs" "$root/scripts/make-music-tools.sh")"
 
 cd "$root"
 arch_flags=""
@@ -43,7 +44,12 @@ cp "$bin_dir/Downlink" "$app/Contents/MacOS/Downlink"
 cp "$root/Support/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # APFS clones: the 240 MB of node and payload cost no extra disk.
 cp -c "$engine/Helpers/node" "$app/Contents/Helpers/node"
+cp -c "$music_tools/Helpers/yt-dlp" "$app/Contents/Helpers/yt-dlp"
+cp -c "$music_tools/Helpers/ffmpeg" "$app/Contents/Helpers/ffmpeg"
 cp -cR "$engine/Resources/engine" "$engine/Resources/npm" "$engine/Resources/licenses" "$app/Contents/Resources/"
+cp -cR "$music_tools/Resources/music" "$app/Contents/Resources/"
+cp -c "$music_tools"/Resources/licenses/YTDLP-*.txt "$music_tools"/Resources/licenses/FFMPEG-*.txt "$app/Contents/Resources/licenses/"
+cat "$music_tools/Resources/licenses/MUSIC_THIRD_PARTY_NOTICES.txt" >> "$app/Contents/Resources/licenses/THIRD_PARTY_NOTICES.txt"
 sed -e "s/@BUNDLE_ID@/$bundle_id/" \
     -e "s/@APP_NAME@/$name/" \
     -e "s/@VERSION@/$APP_VERSION/" \
@@ -51,10 +57,12 @@ sed -e "s/@BUNDLE_ID@/$bundle_id/" \
     "$root/Support/Info.plist.template" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
-# Signing order: the native addons ad-hoc, node untouched (it keeps its nodejs.org
-# Developer ID signature), then the app itself without --deep or hardened runtime.
+# Signing order: the native addons and music helpers ad-hoc, node untouched (it keeps its
+# nodejs.org Developer ID signature), then the app itself without --deep or hardened runtime.
 xattr -cr "$app"
 find "$app/Contents/Resources/engine" -type f -name '*.node' -exec codesign --force --sign - --timestamp=none {} +
+codesign --force --sign - --timestamp=none "$app/Contents/Helpers/yt-dlp"
+codesign --force --sign - --timestamp=none "$app/Contents/Helpers/ffmpeg"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
 

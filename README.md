@@ -23,7 +23,8 @@ Or, in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Downlink.
 - **Node.js 24** from nodejs.org (`Contents/Helpers/node`, arm64 and x86_64), with its nodejs.org signature intact.
 - **torlnk**, pinned by `engine/package-lock.json`, in `Contents/Resources/engine`. Its own code is rebuilt from torlink's source at the pinned commit with Downlink's patches applied (`engine/patches`, which add per-file selection to `serve`), so it is torlink modified by Downlink; `Contents/Resources/licenses/TORLINK-PATCHES.txt` names the commit and the patches, which ship beside it.
 - **npm** from the same Node release, in `Contents/Resources/npm`; it installs engine updates.
-- Licences: `Contents/Resources/licenses` holds Node's licence and `THIRD_PARTY_NOTICES.txt` for every bundled package (Settings > Acknowledgements opens it).
+- **yt-dlp** (`yt-dlp_macos` universal binary, Unlicense) and **FFmpeg + LAME** (LGPL v2.1 static universal binary, built from source) in `Contents/Helpers/`, used by the Music feature.
+- Licences: `Contents/Resources/licenses` holds Node's, yt-dlp's and FFmpeg's licences plus `THIRD_PARTY_NOTICES.txt` for every bundled package (Settings > Acknowledgements opens it).
 
 ## The window
 
@@ -84,6 +85,10 @@ File picking needs torlink's `serve` to support it, which Downlink's own build o
 ## Search
 
 All searches the 4 categories (games, movies, TV, anime) side by side and shows each one's results as it answers, because `torlnk search` prints nothing until its slowest source is done. Each source gets 8 seconds. Results come most seeded first, one row per torrent. A pasted release name with dots or underscores ("big.buck.bunny") is searched with spaces; a magnet link or info hash typed in the field is added instead of searched.
+
+## Music
+
+Paste a Spotify link (track, album, playlist, or artist) in the Music view (toolbar or `⇧⌘M`) to resolve the track list from Spotify's public web pages without needing a Spotify account or API key. Each track is matched on YouTube by duration and official/Topic audio preference, downloaded with the bundled `yt-dlp`, and tagged (`title`, `artist`, `album`, `track`, `year`, cover art) with the bundled LGPL `ffmpeg`. Files default to M4A/AAC (stream-copied without re-encoding when possible), with an MP3 option in Settings, and save to `~/Downloads/Downlink/Music/<Artist>/<Album>/`. Download only music you have the rights to.
 
 ## Updating Downlink
 

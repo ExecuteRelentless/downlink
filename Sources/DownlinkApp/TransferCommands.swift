@@ -28,15 +28,17 @@ struct TransferCommands: Commands {
             Button("Open Magnet Link…") { ui.openMagnetSheet() }
                 .keyboardShortcut("u")
                 .disabled(!running)
-            Button("Find Torrents…") { ui.showingSearch = true }
+            Button("Find Torrents…") { ui.mainMode = .search }
                 .keyboardShortcut("f")
                 .disabled(!running)
+            Button("Music…") { ui.mainMode = .music }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
             Divider()
             Button("Quick Look") { ui.toggleQuickLook(ui.selection, model) }
                 .keyboardShortcut("y")
                 .disabled(!ui.canQuickLook(ui.selection, model))
             Button("Copy Magnet Link") { ui.copyMagnets(ui.selection, model) }
-                .disabled(ui.selection.isEmpty)
+                .disabled(ui.selectedRows(model).allSatisfy(\.isMusic))
         }
         CommandMenu("Transfers") {
             Button("Pause Selected") { model.apply(.pause, to: ui.selection) }
@@ -130,9 +132,9 @@ struct TransferCommands: Commands {
     }
 
     private func stepFilter(_ step: Int) {
-        let all = TransferFilter.allCases
-        let index = all.firstIndex(of: ui.filter) ?? 0
-        ui.filter = all[(index + step + all.count) % all.count]
+        let all = FilterBarSelection.allChoices
+        let index = all.firstIndex(of: ui.filterSelection) ?? 0
+        ui.filterSelection = all[(index + step + all.count) % all.count]
         showFilterBar = true
     }
 }
@@ -162,7 +164,8 @@ struct TransferContextMenu: View {
         if ids.isEmpty {
             Button("Open Torrent File…") { ui.chooseTorrentFiles(model) }
             Button("Open Magnet Link…") { ui.openMagnetSheet() }
-            Button("Find Torrents…") { ui.showingSearch = true }
+            Button("Find Torrents…") { ui.mainMode = .search }
+            Button("Music…") { ui.mainMode = .music }
             Divider()
             Button("Show Inspector") { openWindow(id: "inspector") }
         } else {
@@ -170,7 +173,7 @@ struct TransferContextMenu: View {
             ForEach(applicable(rows), id: \.self) { action in
                 Button(title(action, rows)) { model.apply(action, to: ids) }
             }
-            if !model.can(.share, ids), rows.contains(where: { $0.state == .finished && $0.placement?.staged == true }) {
+            if !model.can(.share, ids), rows.contains(where: { !$0.isMusic && $0.state == .finished && $0.placement?.staged == true }) {
                 Button("Share") {}
                     .disabled(true)
                     .help(TransferCommands.onlineShareHelp)
@@ -184,9 +187,14 @@ struct TransferContextMenu: View {
             Button("Show in Finder") { rows.forEach { ui.reveal($0, model) } }
             Button("Quick Look") { ui.toggleQuickLook(ids, model) }
                 .disabled(!ui.canQuickLook(ids, model))
-            Divider()
-            Button("Copy Magnet Link") { ui.copyMagnets(ids, model) }
-            Button("Copy Info Hash") { ui.copy(rows.map(\.id)) }
+            if rows.contains(where: { !$0.isMusic }) {
+                Divider()
+                Button("Copy Magnet Link") { ui.copyMagnets(ids, model) }
+                Button("Copy Info Hash") { ui.copy(rows.filter { !$0.isMusic }.map(\.id)) }
+            } else if let yt = rows.first?.music?.youtubeURL, rows.count == 1 {
+                Divider()
+                Button("Copy YouTube Match Link") { ui.copy([yt]) }
+            }
             Divider()
             Button("Remove From List") { ui.requestRemoval(of: ids, deleteFiles: false, model) }
             Button("Remove and Delete Files…") { ui.requestRemoval(of: ids, deleteFiles: true, model) }
@@ -203,8 +211,9 @@ struct TransferContextMenu: View {
         }
     }
 
-    /// Retry on a failed move reads "Try Again".
+    /// Retry on a failed move reads "Try Again"; Pause on music reads "Cancel".
     private func title(_ action: TransferAction, _ rows: [TransferRow]) -> String {
+        if action == .pause, rows.allSatisfy(\.isMusic) { return "Cancel" }
         guard action == .retry, rows.allSatisfy({ $0.state == .finished }) else { return action.title }
         return "Try Again"
     }
@@ -214,7 +223,7 @@ struct TransferContextMenu: View {
     private func applicable(_ rows: [TransferRow]) -> [TransferAction] {
         let ids = Set(rows.map(\.id))
         return [TransferAction.pause, .resume, .retry, .share, .stopSharing].filter { action in
-            model.can(action, ids) && (action != .resume || rows.contains { $0.state == .paused })
+            model.can(action, ids) && (action != .resume || rows.contains { !$0.isMusic && $0.state == .paused })
         }
     }
 }

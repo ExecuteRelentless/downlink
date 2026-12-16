@@ -42,12 +42,12 @@ struct TransferToolbar: ToolbarContent {
                 Button { model.apply(.pause, to: ui.selection) } label: {
                     Label("Pause", systemImage: "pause.fill")
                 }
-                .help("Pause the selected transfers")
+                .help("Pause or cancel the selected transfers")
                 .disabled(!model.can(.pause, ui.selection))
                 Button { model.apply(.resume, to: ui.selection) } label: {
                     Label("Resume", systemImage: "play.fill")
                 }
-                .help("Resume the selected transfers")
+                .help("Resume or retry the selected transfers")
                 .disabled(!model.can(.resume, ui.selection))
             } label: {
                 Label("Pause or Resume", systemImage: "playpause")
@@ -58,7 +58,7 @@ struct TransferToolbar: ToolbarContent {
                 Button { model.apply(.pause, to: all) } label: {
                     Label("Pause All", systemImage: "pause.circle")
                 }
-                .help("Pause every transfer")
+                .help("Pause or cancel every active transfer")
                 .disabled(!model.can(.pause, all))
                 Button { model.apply(.resume, to: all) } label: {
                     Label("Resume All", systemImage: "play.circle")
@@ -73,15 +73,29 @@ struct TransferToolbar: ToolbarContent {
             ToolbarItem(placement: .automatic) { UpdateButton(version: version) }
         }
         ToolbarItem(placement: .automatic) {
-            Button { ui.showingSearch.toggle() } label: {
-                if ui.showingSearch {
+            Button {
+                ui.mainMode = ui.mainMode == .music ? .transfers : .music
+            } label: {
+                if ui.mainMode == .music {
+                    Label("Transfers", systemImage: "list.bullet").labelStyle(.titleAndIcon)
+                } else {
+                    Label("Music", systemImage: "music.note").labelStyle(.titleAndIcon)
+                }
+            }
+            .help(ui.mainMode == .music ? "Back to your transfers" : "Download music from a Spotify link")
+        }
+        ToolbarItem(placement: .automatic) {
+            Button {
+                ui.mainMode = ui.mainMode == .search ? .transfers : .search
+            } label: {
+                if ui.mainMode == .search {
                     Label("Transfers", systemImage: "list.bullet").labelStyle(.titleAndIcon)
                 } else {
                     Label("Find Torrents", systemImage: "magnifyingglass").labelStyle(.titleAndIcon)
                 }
             }
-            .help(ui.showingSearch ? "Back to your transfers" : "Search every source for something to download")
-            .disabled(!running && !ui.showingSearch)
+            .help(ui.mainMode == .search ? "Back to your transfers" : "Search every source for something to download")
+            .disabled(!running && ui.mainMode != .search)
         }
         ToolbarItem(placement: .automatic) {
             Button { ui.toggleQuickLook(ui.selection, model) } label: {

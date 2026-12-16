@@ -8,6 +8,19 @@ enum InspectorTab: String, CaseIterable {
     case general, activity, files
 }
 
+enum MainMode: Equatable {
+    case transfers, search, music
+}
+
+enum FilterBarSelection: Equatable, Hashable {
+    case transfer(TransferFilter)
+    case music
+
+    static var allChoices: [FilterBarSelection] {
+        TransferFilter.allCases.map(FilterBarSelection.transfer) + [.music]
+    }
+}
+
 /// A confirmation waiting on the user before Remove or Remove and Delete runs.
 struct PendingRemoval {
     let prompt: Prompt
@@ -37,10 +50,10 @@ final class MainWindowState {
     static let shared = MainWindowState()
 
     var selection: Set<String> = []
-    var filter: TransferFilter = .all
+    var filterSelection: FilterBarSelection = .transfer(.all)
     var filterText = ""
-    /// Find Torrents shows in the main window instead of the list (owner 2026-11-29: no separate window).
-    var showingSearch = false
+    /// Active content mode inside the main window: transfer list, Find Torrents, or Music.
+    var mainMode: MainMode = .transfers
     /// What's New for a Downlink update (the app itself, not torlink).
     var showingAppUpdate = false
     var addSheet: AddRequest?
@@ -67,9 +80,9 @@ final class MainWindowState {
         open(id: "inspector")
     }
 
-    /// One unfinished transfer, on an engine that picks files.
+    /// One unfinished torrent transfer, on an engine that picks files.
     static func canChooseFiles(_ rows: [TransferRow], _ model: AppModel) -> Bool {
-        rows.count == 1 && rows[0].isUnfinished && model.canPickFiles
+        rows.count == 1 && !rows[0].isMusic && rows[0].isUnfinished && model.canPickFiles
     }
 
     // MARK: Adding
@@ -114,7 +127,10 @@ final class MainWindowState {
     func reveal(_ row: TransferRow, _ model: AppModel) {
         switch model.locate(row) {
         case .file(let url), .folder(let url, _): NSWorkspace.shared.activateFileViewerSelecting([url])
-        case .missing: NSWorkspace.shared.open(model.folder(for: row))
+        case .missing:
+            let folder = model.folder(for: row)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
         }
     }
 
@@ -129,7 +145,10 @@ final class MainWindowState {
 
     /// Finished and on a drive that is there.
     static func isOpenable(_ row: TransferRow) -> Bool {
-        (row.state == .finished || row.state == .seeding) && row.placement?.connected != false
+        if let music = row.music {
+            return music.stage == .finished && music.outputPath != nil
+        }
+        return (row.state == .finished || row.state == .seeding) && row.placement?.connected != false
     }
 
     /// Whether Quick Look has something to try. Cheap enough for menus, which re-evaluate on
@@ -154,7 +173,8 @@ final class MainWindowState {
     }
 
     func copyMagnets(_ ids: Set<String>, _ model: AppModel) {
-        copy(model.transfers(ids).map(Self.magnet))
+        let links = model.transfers(ids).filter { !$0.isMusic }.map(Self.magnet)
+        copy(links)
     }
 
     // MARK: Pasteboard

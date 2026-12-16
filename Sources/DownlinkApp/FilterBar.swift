@@ -10,19 +10,44 @@ struct FilterBar: View {
     var body: some View {
         @Bindable var ui = ui
         let counts = TransferFilter.counts(model.transfers)
-        HStack(spacing: 2) {
-            ForEach(TransferFilter.allCases, id: \.self) { filter in
-                let count = counts[filter] ?? 0
-                let summary = "\(filter.title), \(count) \(count == 1 ? "transfer" : "transfers")"
-                Toggle(filter.title, isOn: Binding(get: { ui.filter == filter }, set: { if $0 { ui.filter = filter } }))
+        let musicCount = model.transfers.filter(\.isMusic).count
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(TransferFilter.allCases, id: \.self) { filter in
+                        let count = counts[filter] ?? 0
+                        let summary = "\(filter.title), \(count) \(count == 1 ? "transfer" : "transfers")"
+                        Toggle(
+                            filter.title,
+                            isOn: Binding(
+                                get: { ui.filterSelection == .transfer(filter) },
+                                set: { if $0 { ui.filterSelection = .transfer(filter) } }
+                            )
+                        )
+                        .toggleStyle(.button)
+                        .buttonStyle(.accessoryBar)
+                        .fixedSize()
+                        .help(summary)
+                        .accessibilityLabel(filter.title)
+                        .accessibilityValue("\(count) \(count == 1 ? "transfer" : "transfers")")
+                    }
+                    let musicSummary = "Music, \(musicCount) \(musicCount == 1 ? "track" : "tracks")"
+                    Toggle(
+                        "Music",
+                        isOn: Binding(
+                            get: { ui.filterSelection == .music },
+                            set: { if $0 { ui.filterSelection = .music } }
+                        )
+                    )
                     .toggleStyle(.button)
                     .buttonStyle(.accessoryBar)
                     .fixedSize()
-                    .help(summary)
-                    .accessibilityLabel(filter.title)
-                    .accessibilityValue("\(count) \(count == 1 ? "transfer" : "transfers")")
+                    .help(musicSummary)
+                    .accessibilityLabel("Music")
+                    .accessibilityValue("\(musicCount) \(musicCount == 1 ? "track" : "tracks")")
+                }
             }
-            Spacer(minLength: 8)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             FilterField(text: $ui.filterText, focused: $fieldFocused)
         }
         .controlSize(.small)
