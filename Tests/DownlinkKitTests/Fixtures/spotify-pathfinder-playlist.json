@@ -1,0 +1,47 @@
+{
+  "data": {
+    "playlistV2": {
+      "__typename": "Playlist",
+      "content": {
+        "__typename": "PlaylistItemsPage",
+        "totalCount": 3,
+        "pagingInfo": { "limit": 2, "offset": 0 },
+        "items": [
+          {
+            "itemV2": {
+              "__typename": "TrackResponseWrapper",
+              "data": {
+                "__typename": "Track",
+                "uri": "spotify:track:pf11111111111111111111",
+                "name": "Hungry Like the Wolf - 2009 Remaster",
+                "trackNumber": 4,
+                "discNumber": 1,
+                "trackDuration": { "totalMilliseconds": 220626 },
+                "artists": {
+                  "items": [
+                    { "profile": { "name": "Duran Duran" } }
+                  ]
+                },
+                "albumOfTrack": {
+                  "name": "Rio (Collector's Edition)",
+                  "coverArt": {
+                    "sources": [
+                      { "url": "https://example.test/rio-300.jpg", "width": 300, "height": 300 },
+                      { "url": "https://example.test/rio-640.jpg", "width": 640, "height": 640 }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "itemV2": {
+              "__typename": "EpisodeResponseWrapper",
+              "data": { "__typename": "Episode", "name": "Skipped Episode" }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
