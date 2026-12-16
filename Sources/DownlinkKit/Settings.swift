@@ -86,6 +86,12 @@ public struct Settings {
         nonmutating set { defaults.set(newValue.rawValue, forKey: "musicFormat") }
     }
 
+    /// Chosen destination folder for Music downloads; `nil` means default `downloadDir/Music`.
+    public var musicDestination: URL? {
+        get { defaults.string(forKey: "musicDestination").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+        nonmutating set { defaults.set(newValue?.standardizedFileURL.path, forKey: "musicDestination") }
+    }
+
     public var lastYtDlpUpdateCheck: Date? {
         get { defaults.object(forKey: "lastYtDlpUpdateCheck") as? Date }
         nonmutating set { defaults.set(newValue, forKey: "lastYtDlpUpdateCheck") }

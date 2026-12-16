@@ -31,21 +31,28 @@ struct DestinationMenuItems: View {
 struct DestinationPicker: View {
     @Binding var destination: URL?
     var defaultLabel: String = "Downloads folder (default)"
+    var defaultDirectoryURL: URL? = nil
     @Environment(\.appModel) private var model
 
     private enum Choice: Hashable { case standard, folder(URL), choose }
 
-    private var shown: URL { destination ?? model.downloadDir }
+    private var normalizedDestination: URL? {
+        destination.map { URL(fileURLWithPath: $0.standardizedFileURL.path, isDirectory: true) }
+    }
+
+    private var shown: URL { normalizedDestination ?? defaultDirectoryURL ?? model.downloadDir }
 
     /// Recents, plus a folder just chosen that isn't one yet.
     private var folders: [URL] {
-        guard let destination, !model.recentDestinations.contains(destination) else { return model.recentDestinations }
-        return [destination] + model.recentDestinations
+        let recents = model.recentDestinations.map { URL(fileURLWithPath: $0.standardizedFileURL.path, isDirectory: true) }
+        guard let dest = normalizedDestination,
+              !recents.contains(where: { $0.path == dest.path }) else { return recents }
+        return [dest] + recents
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Picker("Download to", selection: Binding(get: { destination.map(Choice.folder) ?? .standard }, set: pick)) {
+            Picker("Download to", selection: Binding(get: { normalizedDestination.map(Choice.folder) ?? .standard }, set: pick)) {
                 Label(defaultLabel, systemImage: Destinations.symbol(model.downloadDir, model)).tag(Choice.standard)
                 ForEach(folders, id: \.self) { url in
                     Label(Destinations.menuName(url, model), systemImage: Destinations.symbol(url, model))
@@ -57,25 +64,46 @@ struct DestinationPicker: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .fixedSize()
-            if model.isConnected(shown), let caption = model.place(shown).flatMap(DestinationText.caption) {
+            .frame(maxWidth: 340, alignment: .leading)
+            if let destination, !model.isConnected(destination) {
+                let drive = DestinationText.driveName(ofPath: destination.path) ?? destination.lastPathComponent
+                Text("\(DestinationText.quoted(drive)) isn't connected.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.isConnected(shown), let caption = model.place(shown).flatMap(DestinationText.caption) {
                 Text(caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .task { await model.inspectPlaces() }
+        .task {
+            await model.inspectPlaces()
+            if let destination, model.isConnected(destination) {
+                _ = await model.inspect(destination)
+            }
+        }
     }
 
     private func pick(_ choice: Choice) {
         switch choice {
         case .standard: destination = nil
-        case .folder(let url): destination = url
+        case .folder(let url):
+            let normalized = URL(fileURLWithPath: url.standardizedFileURL.path, isDirectory: true)
+            destination = normalized
+            Task { await model.inspect(normalized) }
         case .choose:
-            guard let url = Destinations.chooseFolder(title: "Download To", startingAt: shown) else { return }
-            destination = url
-            Task { await model.inspect(url) }
+            let start = shown
+            // Wait for the menu to dismiss before opening NSOpenPanel so AppKit folder creation
+            // and external volume navigation work without menu-tracking conflicts.
+            Task { @MainActor in
+                await Task.yield()
+                guard let url = Destinations.chooseFolder(title: "Download To", startingAt: start) else { return }
+                let normalized = URL(fileURLWithPath: url.standardizedFileURL.path, isDirectory: true)
+                destination = normalized
+                await model.inspect(normalized)
+            }
         }
     }
 }
@@ -100,14 +128,20 @@ enum Destinations {
         return model.place(url).map { DestinationText.symbol($0.kind) } ?? "folder"
     }
 
-    @MainActor static func chooseFolder(title: String, startingAt: URL) -> URL? {
+    @MainActor static func makeFolderPanel(title: String, startingAt: URL) -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.title = title
         panel.prompt = "Choose"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.directoryURL = startingAt
+        panel.resolvesAliases = true
+        panel.directoryURL = MusicPath.nearestExistingDirectory(startingAt)
+        return panel
+    }
+
+    @MainActor static func chooseFolder(title: String, startingAt: URL) -> URL? {
+        let panel = makeFolderPanel(title: title, startingAt: startingAt)
         return panel.runModal() == .OK ? panel.url : nil
     }
 }

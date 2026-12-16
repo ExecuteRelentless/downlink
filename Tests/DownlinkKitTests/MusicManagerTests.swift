@@ -396,6 +396,99 @@ import DownlinkKit
         let files = (enumerator?.allObjects as? [URL] ?? []).filter { !$0.hasDirectoryPath }
         #expect(files.allSatisfy { $0.pathExtension == "m4a" })
     }
+
+    @MainActor
+    @Test func failsClearlyWithoutTouchingFilesystemWhenExternalDriveIsUnplugged() async throws {
+        let dir = try TempDir()
+        let env = AppEnvironment(
+            home: dir.url,
+            stateRoot: dir.path("state"),
+            defaultDownloadDir: dir.path("downloads"),
+            node: dir.path("bin/node"),
+            ytDlp: dir.path("bin/yt-dlp"),
+            ffmpeg: dir.path("bin/ffmpeg")
+        )
+        try FileManager.default.createDirectory(at: dir.path("bin"), withIntermediateDirectories: true)
+        for tool in ["node", "yt-dlp", "ffmpeg"] {
+            try dir.executable("bin/\(tool)", printing: tool == "ffmpeg" ? "ffmpeg version 8.1.4" : "2026.12.12")
+        }
+
+        let track = SpotifyTrack(id: "ext1", title: "Offline Drive Song", artists: ["Artist"], durationMs: 180_000)
+        let unpluggedRoot = URL(fileURLWithPath: "/Volumes/Unplugged Passport/Music", isDirectory: true)
+        let searchCalls = CallRecorder()
+        let pipeline = MusicPipeline(
+            fetchCollection: { _ in SpotifyCollection(kind: .track, id: "ext1", title: "Offline Drive Song", subtitle: "Artist", tracks: [track]) },
+            searchYouTube: { tr, _ in
+                searchCalls.record(tr.id)
+                return [YouTubeCandidate(id: "yt-ext", title: "Offline Drive Song", channel: "Artist - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=yt-ext")!)]
+            },
+            downloadAudio: { _, staging, _, _ in
+                try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                let f = staging.appendingPathComponent("audio.m4a")
+                try Data("a".utf8).write(to: f)
+                return f
+            },
+            downloadCoverArt: { _, _ in nil },
+            tagAndWrite: { _, _, output, _, _, _ in
+                try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("tagged".utf8).write(to: output)
+            },
+            isDestinationReachable: { _ in false }
+        )
+
+        let suite = "test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults, defaultDownloadDir: env.defaultDownloadDir)
+        let manager = MusicManager(environment: env, settings: settings, pipeline: pipeline)
+        await manager.resolveTools()
+
+        manager.enqueueTracks([track], to: unpluggedRoot)
+        let settled = await waitUntilMain { manager.items.first?.stage.isActive == false }
+        #expect(settled)
+
+        let item = try #require(manager.items.first)
+        #expect(item.stage == .failed)
+        #expect(item.error?.contains("Unplugged Passport") == true)
+        #expect(item.error?.contains("isn't connected") == true)
+        #expect(searchCalls.count(for: "ext1") == 0)
+        #expect(!FileManager.default.fileExists(atPath: "/Volumes/Unplugged Passport"))
+    }
+
+    @MainActor
+    @Test func persistsMusicDestinationAndResolvesNearestExistingDirectory() async throws {
+        let dir = try TempDir()
+        let suite = "test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let chosen = dir.path("external/MusicFolder")
+        let env = AppEnvironment(
+            home: dir.url,
+            stateRoot: dir.path("state"),
+            defaultDownloadDir: dir.path("downloads"),
+            ytDlp: try dir.executable("bin/yt-dlp", printing: "2026.12.12"),
+            ffmpeg: try dir.executable("bin/ffmpeg", printing: "ffmpeg version 8.1.4")
+        )
+
+        let s1 = Settings(defaults: defaults, defaultDownloadDir: env.defaultDownloadDir)
+        let m1 = MusicManager(environment: env, settings: s1)
+        m1.destination = chosen
+
+        // Reload with fresh Settings & MusicManager backed by the same defaults: destination persists.
+        let s2 = Settings(defaults: defaults, defaultDownloadDir: env.defaultDownloadDir)
+        let m2 = MusicManager(environment: env, settings: s2)
+        #expect(m2.destination?.standardizedFileURL.path == chosen.standardizedFileURL.path)
+
+        // Resetting returns to default nil.
+        m2.destination = nil
+        let m3 = MusicManager(environment: env, settings: Settings(defaults: defaults, defaultDownloadDir: env.defaultDownloadDir))
+        #expect(m3.destination == nil)
+
+        // nearestExistingDirectory walks up past folders not yet created on disk.
+        let deepNew = dir.path("a/b/c")
+        #expect(MusicPath.nearestExistingDirectory(deepNew).standardizedFileURL == dir.url.standardizedFileURL)
+    }
 }
 
 private final class CoverRecorder: @unchecked Sendable {

@@ -162,4 +162,18 @@ public enum MusicPath {
         }
         return result
     }
+
+    /// Walks up from `url` until an existing directory is found (useful for opening folder choosers
+    /// or inspecting drives when the target subfolder hasn't been created yet).
+    public static func nearestExistingDirectory(_ url: URL) -> URL {
+        var current = url.standardizedFileURL
+        var isDir: ObjCBool = false
+        while current.path != "/" {
+            if FileManager.default.fileExists(atPath: current.path, isDirectory: &isDir), isDir.boolValue {
+                return current
+            }
+            current = current.deletingLastPathComponent()
+        }
+        return URL(fileURLWithPath: "/", isDirectory: true)
+    }
 }

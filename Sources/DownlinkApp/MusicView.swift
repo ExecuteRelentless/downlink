@@ -7,7 +7,6 @@ struct MusicView: View {
     @Environment(\.windowState) private var ui
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var fieldFocused: Bool
-    @State private var destination: URL?
     @State private var selectedTrackIDs: Set<String> = []
 
     var body: some View {
@@ -34,7 +33,11 @@ struct MusicView: View {
                         Text("Download to:")
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                        DestinationPicker(destination: $destination, defaultLabel: "Music folder (default)")
+                        DestinationPicker(
+                            destination: $music.destination,
+                            defaultLabel: "Music folder (default)",
+                            defaultDirectoryURL: model.defaultMusicDir
+                        )
                     }
                     Spacer(minLength: 0)
                 }
@@ -117,8 +120,7 @@ struct MusicView: View {
             } else {
                 CollectionLoadedView(
                     collection: collection,
-                    selectedTrackIDs: $selectedTrackIDs,
-                    destination: destination
+                    selectedTrackIDs: $selectedTrackIDs
                 )
             }
         }
@@ -128,7 +130,6 @@ struct MusicView: View {
 private struct CollectionLoadedView: View {
     let collection: SpotifyCollection
     @Binding var selectedTrackIDs: Set<String>
-    let destination: URL?
     @Environment(\.appModel) private var model
     @Environment(\.windowState) private var ui
 
@@ -224,8 +225,9 @@ private struct CollectionLoadedView: View {
 
                 Button {
                     let tracks = selectedTracks
+                    let chosenDestination = model.music.destination
                     Task {
-                        if await model.downloadMusic(tracks, collection: collection, to: destination) {
+                        if await model.downloadMusic(tracks, collection: collection, to: chosenDestination) {
                             ui.mainMode = .transfers
                         }
                     }

@@ -25,6 +25,7 @@ public struct MusicPipeline: Sendable {
     public var ytDlpLatestFetch: @Sendable () async throws -> Data
     public var ytDlpDownload: @Sendable (URL) async throws -> Data
     public var ytDlpSelfTest: @Sendable (URL, YtDlpVersion) async -> String?
+    public var isDestinationReachable: @Sendable (String) -> Bool
 
     public init(
         fetchCollection: @escaping @Sendable (SpotifyLink) async throws -> SpotifyCollection = {
@@ -44,7 +45,10 @@ public struct MusicPipeline: Sendable {
         },
         ytDlpLatestFetch: @escaping @Sendable () async throws -> Data = YtDlpUpdateCheck.fetchRelease,
         ytDlpDownload: @escaping @Sendable (URL) async throws -> Data = YtDlpUpdateInstaller.defaultDownload,
-        ytDlpSelfTest: @escaping @Sendable (URL, YtDlpVersion) async -> String? = YtDlpUpdateInstaller.defaultSelfTest
+        ytDlpSelfTest: @escaping @Sendable (URL, YtDlpVersion) async -> String? = YtDlpUpdateInstaller.defaultSelfTest,
+        isDestinationReachable: @escaping @Sendable (String) -> Bool = { path in
+            EngineDirResolver.isReachable(path, mounted: Volumes.mounted().map(\.mountPath))
+        }
     ) {
         self.fetchCollection = fetchCollection
         self.searchYouTube = searchYouTube
@@ -54,6 +58,7 @@ public struct MusicPipeline: Sendable {
         self.ytDlpLatestFetch = ytDlpLatestFetch
         self.ytDlpDownload = ytDlpDownload
         self.ytDlpSelfTest = ytDlpSelfTest
+        self.isDestinationReachable = isDestinationReachable
     }
 
     public static let live = MusicPipeline()
@@ -72,6 +77,16 @@ public final class MusicManager {
     public private(set) var fetchPhase: MusicFetchPhase = .idle
     public var format: MusicFormat {
         didSet { settings.musicFormat = format }
+    }
+    public var destination: URL? {
+        didSet {
+            let normalized = destination.map { URL(fileURLWithPath: $0.standardizedFileURL.path, isDirectory: true) }
+            if normalized != destination {
+                destination = normalized
+                return
+            }
+            settings.musicDestination = normalized
+        }
     }
 
     public private(set) var items: [MusicItem] = []
@@ -104,6 +119,7 @@ public final class MusicManager {
         self.settings = settings
         self.pipeline = pipeline
         self.format = settings.musicFormat
+        self.destination = settings.musicDestination
         self.items = MusicQueueStore.load(from: environment.musicQueueFile)
     }
 
@@ -475,6 +491,7 @@ public final class MusicManager {
         }
 
         do {
+            try ensureDestinationConnected(item.destinationRoot)
             try Task.checkCancellation()
             let candidates = try await pipeline.searchYouTube(item.track, tools)
             try Task.checkCancellation()
@@ -523,6 +540,7 @@ public final class MusicManager {
 
             let rootURL = URL(fileURLWithPath: item.destinationRoot, isDirectory: true)
             let desired = MusicPath.destination(root: rootURL, track: item.track, format: item.format, placement: item.placement)
+            try ensureDestinationConnected(item.destinationRoot)
             let finalURL = try await Task.detached {
                 try MusicPath.moveToUniqueDestination(from: stagedOutput, desired: desired)
             }.value
@@ -584,7 +602,21 @@ public final class MusicManager {
         return environment.musicStagingDir.appendingPathComponent(safe, isDirectory: true)
     }
 
+    private func ensureDestinationConnected(_ path: String) throws {
+        guard pipeline.isDestinationReachable(path) else {
+            let drive = DestinationText.driveName(ofPath: path) ?? URL(fileURLWithPath: path).lastPathComponent
+            throw MusicDestinationDisconnectedError(drive: drive)
+        }
+    }
+
     private func cleanupStaging(for id: String) {
         try? FileManager.default.removeItem(at: stagingDir(for: id))
+    }
+}
+
+private struct MusicDestinationDisconnectedError: LocalizedError {
+    let drive: String
+    var errorDescription: String? {
+        "\(DestinationText.quoted(drive)) isn't connected. Connect it and retry."
     }
 }
