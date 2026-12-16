@@ -22,10 +22,11 @@ extension AppModel {
             ))
             return false
         }
+        var fallbackNotice: String?
         if !explicit, !EngineDirResolver.isReachable(target.path, mounted: mounted) {
             target = environment.defaultDownloadDir.appendingPathComponent("Music", isDirectory: true)
             if let drive = DestinationText.driveName(ofPath: defaultMusicDir.path) {
-                notice = "\(DestinationText.quoted(drive)) isn't connected, so this download went to \(DestinationText.homeRelative(target.path, home: environment.home))."
+                fallbackNotice = "\(DestinationText.quoted(drive)) isn't connected, so this download went to \(DestinationText.homeRelative(target.path, home: environment.home))."
             }
         }
 
@@ -64,6 +65,7 @@ extension AppModel {
             return false
         }
 
+        if let fallbackNotice { notice = fallbackNotice }
         if explicit { noteRecent(target) }
         music.enqueueTracks(tracks, to: target, collection: collection)
         return true
