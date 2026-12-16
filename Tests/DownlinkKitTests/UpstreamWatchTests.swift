@@ -161,4 +161,33 @@ import Testing
         #expect(try run(["WATCH_VER": "1.12.0", "WATCH_YTDLP_VER": "2026.12.25", "WATCH_YTDLP_TEST_EXIT": "1"]) == 1)
         #expect(notices.last?.contains("yt-dlp 2026.12.25 fails Downlink tests.") == true)
     }
+
+    @Test func announcesNewTorlinkEvenWhenYtDlpCheckFails() throws {
+        try home.file("Library/Caches/Downlink/upstream-watch/repo/engine/versions.env",
+                      "TORLINK_REPO=https://example.invalid/torlink\nYTDLP_VERSION=2026.12.12\n")
+        try executable("Library/Caches/Downlink/upstream-watch/repo/scripts/verify-sha256.sh", "exit 0")
+        try executable("bin/curl", """
+            out=""
+            url=""
+            while [ $# -gt 0 ]; do
+              case "$1" in -o) out="$2"; shift ;; -*) ;; *) url="$1" ;; esac
+              shift
+            done
+            case "$url" in
+              *releases/latest*) printf '{"tag_name": "%s"}\\n' "${WATCH_YTDLP_VER:-2026.12.25}" ;;
+              *SHA2-256SUMS*) printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  yt-dlp_macos\\n' >"$out" ;;
+              *yt-dlp_macos*) printf '#!/bin/sh\\necho "%s"\\n' "${WATCH_YTDLP_VER:-2026.12.25}" >"$out" ;;
+            esac
+            """)
+        try executable("bin/swift", """
+            [ -n "${DOWNLINK_TEST_TORLNK:-}" ] && exit 0
+            [ -n "${DOWNLINK_YTDLP:-}" ] && exit 1
+            echo "✔ Test run with 1 tests in 1 suites passed"
+            """)
+
+        #expect(try run(["WATCH_VER": "1.13.0", "WATCH_YTDLP_VER": "2026.12.25"]) == 1)
+        #expect(notices.contains { $0.contains("yt-dlp 2026.12.25 fails Downlink tests.") })
+        #expect(notices.contains { $0.contains("torlink 1.13.0 is ready for a Downlink release. The patch applies and all tests pass.") })
+        #expect(calls.contains("bump-engine.sh 1.13.0"))
+    }
 }

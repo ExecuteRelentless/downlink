@@ -30,7 +30,20 @@ enum StagedMusicTools {
         return cache.appendingPathComponent("music-tools/current", isDirectory: true)
     }
 
-    static var ytDlp: URL { root.appendingPathComponent("Helpers/yt-dlp") }
+    static var ytDlpOverride: URL? {
+        overrideURL(in: ProcessInfo.processInfo.environment)
+    }
+
+    static func resolvedYtDlp(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        overrideURL(in: environment) ?? root.appendingPathComponent("Helpers/yt-dlp")
+    }
+
+    private static func overrideURL(in environment: [String: String]) -> URL? {
+        guard let raw = environment["DOWNLINK_YTDLP"], !raw.isEmpty else { return nil }
+        return URL(fileURLWithPath: raw).resolvingSymlinksInPath()
+    }
+
+    static var ytDlp: URL { resolvedYtDlp() }
     static var ffmpeg: URL { root.appendingPathComponent("Helpers/ffmpeg") }
     static var musicDir: URL { root.appendingPathComponent("Resources/music", isDirectory: true) }
     static var licensesDir: URL { root.appendingPathComponent("Resources/licenses", isDirectory: true) }

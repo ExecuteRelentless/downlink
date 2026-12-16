@@ -19,6 +19,32 @@ import DownlinkKit
         #expect(v2 < v3)
         #expect(v1.description == "2026.12.12")
     }
+
+    @Test func respectsDownlinkYtDlpEnvironmentOverride() {
+        let overridePath = "/tmp/custom-ytdlp-bin/yt-dlp"
+        let resolved = StagedMusicTools.resolvedYtDlp(environment: ["DOWNLINK_YTDLP": overridePath])
+        #expect(resolved == URL(fileURLWithPath: overridePath).resolvingSymlinksInPath())
+    }
+}
+
+/// Verifies `DOWNLINK_YTDLP` (when set, e.g. by `upstream-watch.sh`) or the staged `yt-dlp` binary directly.
+@Suite(.serialized, .enabled(if: StagedMusicTools.ytDlpOverride != nil || StagedMusicTools.built, "set DOWNLINK_YTDLP or run scripts/make-music-tools.sh"))
+struct YtDlpCandidateSmokeTests {
+    @Test func ytDlpExecutesVersionHelpAndIgnoreConfigCleanly() async throws {
+        let ytDlp = StagedMusicTools.ytDlp
+        let version = try #require(await MusicToolProbe.ytDlpVersion(ytDlp))
+        let failure = await YtDlpUpdateInstaller.defaultSelfTest(ytDlp, version)
+        #expect(failure == nil)
+
+        let ignoreConfig = try await ProcessRunner.run(
+            ytDlp,
+            ["--ignore-config", "--version"],
+            environment: ["PATH": "/usr/bin:/bin"],
+            timeout: .seconds(30)
+        )
+        #expect(ignoreConfig.exitCode == 0)
+        #expect(YtDlpVersion(parsing: ignoreConfig.stdoutText) == version)
+    }
 }
 
 /// The staged music tools (`scripts/make-music-tools.sh`), verified on every runnable slice.
@@ -37,7 +63,11 @@ struct BundledMusicToolsSmokeTests {
                 timeout: .seconds(30)
             )
             #expect(ytdlp.exitCode == 0, "\(arch) yt-dlp: \(ytdlp.outputTail)")
-            #expect(YtDlpVersion(parsing: ytdlp.stdoutText)?.description == manifest.ytDlp)
+            if StagedMusicTools.ytDlpOverride == nil {
+                #expect(YtDlpVersion(parsing: ytdlp.stdoutText)?.description == manifest.ytDlp)
+            } else {
+                #expect(YtDlpVersion(parsing: ytdlp.stdoutText) != nil)
+            }
 
             let ff = try await ProcessRunner.run(
                 URL(fileURLWithPath: "/usr/bin/arch"),

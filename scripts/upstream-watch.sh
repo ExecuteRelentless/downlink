@@ -36,7 +36,7 @@ fail() {
 }
 # notice <outcome> <text> <exit status>: a result about torlink $VER, posted once.
 notice() {
-  local key
+  local key rc
   key="$VER $1 $(git -C "$WORK/repo" rev-parse --short HEAD)"
   say "$2"
   if [ "$(cat "$WORK/last-notice" 2>/dev/null)" = "$key" ]; then
@@ -45,7 +45,9 @@ notice() {
     osascript -e "display notification \"$2\" with title \"Downlink torlink check\"" >/dev/null 2>&1 || true
     echo "$key" >"$WORK/last-notice"
   fi
-  exit "$3"
+  rc="$3"
+  [ "$rc" -eq 0 ] && rc="${YTDLP_STATUS:-0}"
+  exit "$rc"
 }
 
 say "---- start ($REPO)"
@@ -145,8 +147,9 @@ check_ytdlp() {
     return $?
   }
   chmod +x "$TMP/ytdlp/yt-dlp_macos"
-  "$TMP/ytdlp/yt-dlp_macos" --version >/dev/null 2>&1 || {
-    ytdlp_notice fail "yt-dlp $YTDLP_LATEST --version failed." 1
+  "$TMP/ytdlp/yt-dlp_macos" --ignore-config --version >/dev/null 2>&1 \
+    && "$TMP/ytdlp/yt-dlp_macos" --ignore-config --help >/dev/null 2>&1 || {
+    ytdlp_notice fail "yt-dlp $YTDLP_LATEST self-check failed." 1
     return $?
   }
   tests_pass DOWNLINK_YTDLP="$TMP/ytdlp/yt-dlp_macos" || {
@@ -156,12 +159,13 @@ check_ytdlp() {
   ytdlp_notice ready "yt-dlp $YTDLP_LATEST is compatible with Downlink (pinned: $ytdlp_pin)." 0
 }
 
-check_ytdlp || exit 1
+YTDLP_STATUS=0
+check_ytdlp || YTDLP_STATUS=$?
 
 PIN="$(sed -n 's/.*"torlnk": "\([^"]*\)".*/\1/p' engine/package.json)"
 [ -n "$PIN" ] || fail "could not read the torlnk pin in engine/package.json"
 NEWEST="$(printf '%s\n%s\n' "$PIN" "$VER" | sort -V | tail -1)"
-[ "$VER" != "$PIN" ] && [ "$NEWEST" = "$VER" ] || { say "pin is current ($PIN)"; exit 0; }
+[ "$VER" != "$PIN" ] && [ "$NEWEST" = "$VER" ] || { say "pin is current ($PIN)"; exit "$YTDLP_STATUS"; }
 # The engine the next release would ship, in this clone's own build cache: the default cache's
 # engine/current is what the working copy builds and tests with.
 export DOWNLINK_BUILD_CACHE="$WORK/build"
