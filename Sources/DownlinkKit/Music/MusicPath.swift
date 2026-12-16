@@ -18,6 +18,7 @@ public enum MusicFormat: String, Codable, CaseIterable, Sendable {
 public enum MusicPath {
     private static let maxFilenameUTF8Bytes = 255
     private static let reservedDuplicateSuffixBytes = 12
+    private static let moveLock = NSLock()
 
     public static func sanitiseComponent(_ raw: String, fallback: String, maxUTF8Bytes: Int = 220) -> String {
         let invalid = CharacterSet(charactersIn: "/\\:?*\"<>|")
@@ -70,6 +71,42 @@ public enum MusicPath {
             if !exists(candidate) { return candidate }
             n += 1
         }
+    }
+
+    /// Atomically picks an unused destination filename and moves `source` there, serializing in-process callers
+    /// and retrying on `EEXIST` if a file appears between existence check and move.
+    public static func moveToUniqueDestination(from source: URL, desired: URL) throws -> URL {
+        try moveLock.withLock {
+            var excluded = Set<String>()
+            for _ in 0..<10_000 {
+                let candidate = uniqueDestination(for: desired) { url in
+                    excluded.contains(url.path) || FileManager.default.fileExists(atPath: url.path)
+                }
+                do {
+                    try Relocator.move(source, to: candidate)
+                    return candidate
+                } catch where isFileExistsError(error) {
+                    excluded.insert(candidate.path)
+                }
+            }
+            let fallback = uniqueDestination(for: desired)
+            try Relocator.move(source, to: fallback)
+            return fallback
+        }
+    }
+
+    private static func isFileExistsError(_ error: Error) -> Bool {
+        var current: NSError? = error as NSError
+        while let nsError = current {
+            if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteFileExistsError {
+                return true
+            }
+            if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(EEXIST) {
+                return true
+            }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
 
     private static func truncateUTF8(_ text: String, maxBytes: Int) -> String {

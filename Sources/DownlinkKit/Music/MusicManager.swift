@@ -80,13 +80,21 @@ public final class MusicManager {
     public private(set) var availableYtDlpUpdate: YtDlpLatestRelease?
     public private(set) var ytDlpUpdatePhase: YtDlpUpdatePhase = .idle
     public private(set) var ytDlpFallbackNotice: String?
+    public private(set) var activeWorkerCount = 0
+    public var hasActiveWorkers: Bool { activeWorkerCount > 0 }
 
     @ObservationIgnored public var onItemsChanged: (() -> Void)?
+
+    private struct WorkerSlot {
+        let token: UUID
+        let task: Task<Void, Never>
+        var cancelled = false
+    }
 
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
     @ObservationIgnored private var fetchToken: UUID?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
-    @ObservationIgnored private var workers: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var workers: [String: WorkerSlot] = [:]
     @ObservationIgnored private var sweptStaging = false
     @ObservationIgnored private var missingIDs: Set<String> = []
     @ObservationIgnored private var existenceCheckTask: Task<Void, Never>?
@@ -214,7 +222,7 @@ public final class MusicManager {
     }
 
     public func revertYtDlpToBuiltIn() async {
-        guard activeYtDlpOrigin == .update, ytDlpUpdatePhase != .running else { return }
+        guard activeYtDlpOrigin == .update, ytDlpUpdatePhase != .running, workers.isEmpty else { return }
         let store = YtDlpStore(root: environment.ytDlpUpdates)
         store.installed().forEach { store.remove($0.version) }
         await resolveTools()
@@ -333,11 +341,14 @@ public final class MusicManager {
     public func cancel(ids: Set<String>) {
         var changed = false
         for i in items.indices where ids.contains(items[i].id) && items[i].stage.isActive {
-            workers[items[i].id]?.cancel()
-            workers[items[i].id] = nil
+            // Keep the slot in `workers` until the exiting process runs its defer cleanup,
+            // preventing an immediate retry from running a duplicate overlapping worker, while
+            // marking it cancelled so stale catch/progress callbacks cannot overwrite a retried state.
+            let id = items[i].id
+            workers[id]?.cancelled = true
+            workers[id]?.task.cancel()
             items[i].stage = .cancelled
             items[i].progress = 0
-            cleanupStaging(for: items[i].id)
             changed = true
         }
         if changed {
@@ -364,9 +375,12 @@ public final class MusicManager {
         let targets = items.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
         for item in targets {
-            workers[item.id]?.cancel()
-            workers[item.id] = nil
-            cleanupStaging(for: item.id)
+            if workers[item.id] != nil {
+                workers[item.id]?.cancelled = true
+                workers[item.id]?.task.cancel()
+            } else {
+                cleanupStaging(for: item.id)
+            }
             if trashFiles, let path = item.outputPath {
                 let url = URL(fileURLWithPath: path)
                 Task.detached { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) }
@@ -407,9 +421,20 @@ public final class MusicManager {
     public func shutdown() {
         fetchTask?.cancel()
         updateTask?.cancel()
-        for task in workers.values { task.cancel() }
+        for slot in workers.values { slot.task.cancel() }
         workers.removeAll()
+        activeWorkerCount = 0
         try? MusicQueueStore.save(items, to: environment.musicQueueFile)
+    }
+
+    private func setWorker(_ id: String, _ slot: WorkerSlot?) {
+        workers[id] = slot
+        activeWorkerCount = workers.count
+    }
+
+    private func isCurrentWorker(_ id: String, token: UUID) -> Bool {
+        guard let slot = workers[id] else { return false }
+        return slot.token == token && !slot.cancelled
     }
 
     private func pumpQueue() {
@@ -418,25 +443,32 @@ public final class MusicManager {
               let next = items.first(where: { $0.stage == .queued && workers[$0.id] == nil }) {
             let id = next.id
             let item = next
-            workers[id] = Task { [weak self] in
-                await self?.process(item: item, tools: tools)
+            let token = UUID()
+            let task = Task { [weak self] in
+                guard let self else { return }
+                await self.process(item: item, tools: tools, token: token)
             }
+            setWorker(id, WorkerSlot(token: token, task: task))
         }
     }
 
-    private func process(item: MusicItem, tools: MusicTools) async {
+    private func process(item: MusicItem, tools: MusicTools, token: UUID) async {
         defer {
-            workers[item.id] = nil
-            cleanupStaging(for: item.id)
+            if workers[item.id]?.token == token {
+                setWorker(item.id, nil)
+                cleanupStaging(for: item.id)
+            }
             pumpQueue()
         }
         let staging = stagingDir(for: item.id)
         try? FileManager.default.removeItem(at: staging)
 
-        updateItem(item.id) {
-            $0.stage = .searching
-            $0.progress = 0
-            $0.error = nil
+        updateWorkerItem(item.id, token: token) {
+            if $0.stage.isActive {
+                $0.stage = .searching
+                $0.progress = 0
+                $0.error = nil
+            }
         }
 
         do {
@@ -445,15 +477,18 @@ public final class MusicManager {
             try Task.checkCancellation()
 
             guard case .matched(let match, _) = YouTubeMatcher.pickBest(for: item.track, from: candidates) else {
-                updateItem(item.id) {
-                    $0.stage = .noMatch
-                    $0.progress = 0
-                    $0.error = "No match found"
+                updateWorkerItem(item.id, token: token) {
+                    if $0.stage.isActive {
+                        $0.stage = .noMatch
+                        $0.progress = 0
+                        $0.error = "No match found"
+                    }
                 }
                 return
             }
 
-            updateItem(item.id) {
+            updateWorkerItem(item.id, token: token) {
+                guard $0.stage.isActive else { return }
                 $0.stage = .downloading
                 $0.progress = 0.05
                 $0.youtubeURL = match.url.absoluteString
@@ -467,13 +502,14 @@ public final class MusicManager {
 
             let downloaded = try await pipeline.downloadAudio(match.url, staging, tools) { [weak self] fraction in
                 Task { @MainActor [weak self] in
-                    self?.updateProgress(item.id, fraction: 0.05 + fraction * 0.80)
+                    self?.updateProgress(item.id, token: token, fraction: 0.05 + fraction * 0.80)
                 }
             }
             let coverURL = await coverTask
             try Task.checkCancellation()
 
-            updateItem(item.id) {
+            updateWorkerItem(item.id, token: token) {
+                guard $0.stage.isActive else { return }
                 $0.stage = .tagging
                 $0.progress = 0.90
             }
@@ -485,13 +521,11 @@ public final class MusicManager {
             let rootURL = URL(fileURLWithPath: item.destinationRoot, isDirectory: true)
             let desired = MusicPath.destination(root: rootURL, track: item.track, format: item.format)
             let finalURL = try await Task.detached {
-                let unique = MusicPath.uniqueDestination(for: desired)
-                try Relocator.move(stagedOutput, to: unique)
-                return unique
+                try MusicPath.moveToUniqueDestination(from: stagedOutput, desired: desired)
             }.value
 
             let byteSize = (try? finalURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
-            updateItem(item.id) {
+            updateWorkerItem(item.id, token: token) {
                 $0.stage = .finished
                 $0.progress = 1.0
                 $0.outputPath = finalURL.path
@@ -499,28 +533,36 @@ public final class MusicManager {
                 $0.completedAt = Date()
             }
         } catch is CancellationError {
-            updateItem(item.id) {
+            updateWorkerItem(item.id, token: token) {
                 if $0.stage.isActive {
                     $0.stage = .cancelled
                     $0.progress = 0
                 }
             }
         } catch {
-            updateItem(item.id) {
-                $0.stage = .failed
-                $0.progress = 0
-                $0.error = error.localizedDescription
+            updateWorkerItem(item.id, token: token) {
+                if $0.stage.isActive {
+                    $0.stage = .failed
+                    $0.progress = 0
+                    $0.error = error.localizedDescription
+                }
             }
         }
     }
 
-    private func updateProgress(_ id: String, fraction: Double) {
-        guard let index = items.firstIndex(where: { $0.id == id }),
+    private func updateProgress(_ id: String, token: UUID, fraction: Double) {
+        guard isCurrentWorker(id, token: token),
+              let index = items.firstIndex(where: { $0.id == id }),
               items[index].stage == .downloading else { return }
         let clamped = min(0.89, max(items[index].progress, fraction))
         guard Int((clamped * 100).rounded()) != Int((items[index].progress * 100).rounded()) else { return }
         items[index].progress = clamped
         onItemsChanged?()
+    }
+
+    private func updateWorkerItem(_ id: String, token: UUID, mutate: (inout MusicItem) -> Void) {
+        guard isCurrentWorker(id, token: token) else { return }
+        updateItem(id, mutate: mutate)
     }
 
     private func updateItem(_ id: String, mutate: (inout MusicItem) -> Void) {

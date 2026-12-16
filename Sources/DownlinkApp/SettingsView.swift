@@ -184,7 +184,7 @@ private struct MusicSettingsSection: View {
                     Button("Revert to Built-In") {
                         Task { await music.revertYtDlpToBuiltIn() }
                     }
-                    .disabled(music.ytDlpUpdatePhase == .running)
+                    .disabled(music.ytDlpUpdatePhase == .running || music.hasActiveWorkers)
                 }
             }
             if let statusLine {
@@ -211,6 +211,9 @@ private struct MusicSettingsSection: View {
         case .failed(let msg): return "yt-dlp update failed: \(msg)"
         case .rejected(let reason): return "That yt-dlp update failed self-test (\(reason)) and was kept out."
         case .idle: break
+        }
+        if model.music.activeYtDlpOrigin == .update && model.music.hasActiveWorkers {
+            return "Finish or cancel active music downloads before reverting yt-dlp."
         }
         guard checked, !checking else { return nil }
         if let offer = model.music.availableYtDlpUpdate {
