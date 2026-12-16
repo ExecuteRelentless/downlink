@@ -257,6 +257,14 @@ public enum SpotifyParser {
         return copy
     }
 
+    public static func parseOEmbedThumbnailURL(_ data: Data) -> URL? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = string(obj["thumbnail_url"]) else {
+            return nil
+        }
+        return URL(string: raw)
+    }
+
     public static func parsePathfinderPlaylist(_ data: Data) throws -> PathfinderPlaylistPage {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let dataObj = root["data"] as? [String: Any],

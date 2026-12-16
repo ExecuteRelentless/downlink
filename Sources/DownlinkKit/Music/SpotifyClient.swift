@@ -54,53 +54,131 @@ public struct SpotifyClient: Sendable {
             }
         }
 
-        // Recover per-track album cover art from /embed/track/<id> for artist links or any track still missing art
-        // (up to 100 tracks so large fallback playlists don't stall). Never copy collection/playlist cover onto tracks.
-        collection.tracks = await enrichMissingTrackArtwork(collection.tracks, maxLookups: 100)
-
         guard !collection.tracks.isEmpty else {
             throw SpotifyParseError.emptyCollection
         }
         return collection
     }
 
-    private func enrichMissingTrackArtwork(_ tracks: [SpotifyTrack], maxLookups: Int) async -> [SpotifyTrack] {
-        let missingIndices = tracks.indices.filter { tracks[$0].coverArtURL == nil && !tracks[$0].id.contains("-") }
-        guard !missingIndices.isEmpty else { return tracks }
-        let limitedIndices = Array(missingIndices.prefix(maxLookups))
+    /// Resolves a single track's album artwork URL from `/embed/track/<id>` with an oEmbed thumbnail fallback.
+    /// Returns `nil` when Spotify has no cover for the track (callers embed nothing rather than a wrong cover).
+    public func fetchTrackCoverArtURL(forTrackID trackID: String) async throws -> URL? {
+        try Task.checkCancellation()
+        guard !trackID.isEmpty, !trackID.contains("-") else { return nil }
 
-        var updated = tracks
+        if let embedURL = URL(string: "https://open.spotify.com/embed/track/\(trackID)") {
+            do {
+                let data = try await get(url: embedURL, timeout: 8)
+                let html = String(decoding: data, as: UTF8.self)
+                if let parsed = try? SpotifyParser.parseEmbedHTML(html, kind: .track, id: trackID),
+                   let cover = parsed.collection.tracks.first?.coverArtURL {
+                    return cover
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall through to oEmbed fallback below.
+            }
+        }
+
+        try Task.checkCancellation()
+        var components = URLComponents(string: "https://open.spotify.com/oembed")
+        components?.queryItems = [URLQueryItem(name: "url", value: "https://open.spotify.com/track/\(trackID)")]
+        if let oembedURL = components?.url {
+            do {
+                let data = try await get(url: oembedURL, timeout: 8)
+                return SpotifyParser.parseOEmbedThumbnailURL(data)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Lazily resolves missing per-track cover art URLs with bounded concurrency, an overall deadline,
+    /// and cooperative cancellation, delivering batches as they complete.
+    public func enrichMissingTrackArtworkMap(
+        in tracks: [SpotifyTrack],
+        maxLookups: Int = 50,
+        timeBudget: Duration = .seconds(12),
+        onBatch: (@Sendable ([Int: URL]) async -> Void)? = nil
+    ) async throws -> [Int: URL] {
+        let missingIndices = tracks.indices.filter { tracks[$0].coverArtURL == nil && !tracks[$0].id.contains("-") }
+        guard !missingIndices.isEmpty else { return [:] }
+        let limitedIndices = Array(missingIndices.prefix(maxLookups))
+        let deadline = ContinuousClock.now + timeBudget
+
+        var resolved: [Int: URL] = [:]
         let maxConcurrent = 5
-        await withTaskGroup(of: (Int, URL?)?.self) { group in
+
+        try await withThrowingTaskGroup(of: (Int, URL?).self) { group in
+            group.addTask {
+                try? await Task.sleep(for: timeBudget)
+                return (-1, URL?.none)
+            }
+
             var nextPos = 0
             func enqueueNext() {
-                guard nextPos < limitedIndices.count else { return }
+                guard !Task.isCancelled, ContinuousClock.now < deadline, nextPos < limitedIndices.count else { return }
                 let idx = limitedIndices[nextPos]
                 nextPos += 1
-                let trackID = updated[idx].id
+                let trackID = tracks[idx].id
                 group.addTask {
-                    guard let embedURL = URL(string: "https://open.spotify.com/embed/track/\(trackID)"),
-                          let data = try? await get(url: embedURL),
-                          let parsed = try? SpotifyParser.parseEmbedHTML(
-                              String(decoding: data, as: UTF8.self),
-                              kind: .track,
-                              id: trackID
-                          ),
-                          let cover = parsed.collection.tracks.first?.coverArtURL else {
-                        return (idx, nil)
-                    }
+                    guard ContinuousClock.now < deadline else { return (idx, nil) }
+                    let cover = try await fetchTrackCoverArtURL(forTrackID: trackID)
                     return (idx, cover)
                 }
             }
+
             for _ in 0..<min(maxConcurrent, limitedIndices.count) {
                 enqueueNext()
             }
-            for await result in group {
-                if let (idx, cover) = result, let cover {
-                    updated[idx].coverArtURL = cover
+
+            var batch: [Int: URL] = [:]
+            var inflight = min(maxConcurrent, limitedIndices.count)
+            while inflight > 0 {
+                try Task.checkCancellation()
+                guard let (idx, cover) = try await group.next() else { break }
+                if idx == -1 {
+                    // Time budget expired: cancel remaining fetches cleanly and return what we already got.
+                    group.cancelAll()
+                    break
                 }
-                enqueueNext()
+                inflight -= 1
+                if let cover {
+                    resolved[idx] = cover
+                    batch[idx] = cover
+                    if batch.count >= 5 {
+                        if let onBatch { await onBatch(batch) }
+                        batch.removeAll()
+                    }
+                }
+                if !Task.isCancelled, ContinuousClock.now < deadline, nextPos < limitedIndices.count {
+                    enqueueNext()
+                    inflight += 1
+                }
             }
+            group.cancelAll()
+            if !batch.isEmpty, let onBatch {
+                await onBatch(batch)
+            }
+        }
+
+        try Task.checkCancellation()
+        return resolved
+    }
+
+    public func enrichMissingTrackArtwork(
+        in tracks: [SpotifyTrack],
+        maxLookups: Int = 50,
+        timeBudget: Duration = .seconds(12)
+    ) async throws -> [SpotifyTrack] {
+        let map = try await enrichMissingTrackArtworkMap(in: tracks, maxLookups: maxLookups, timeBudget: timeBudget)
+        var updated = tracks
+        for (idx, cover) in map {
+            updated[idx].coverArtURL = cover
         }
         return updated
     }
@@ -151,8 +229,8 @@ public struct SpotifyClient: Sendable {
         return (all, max(totalCount, all.count), warning)
     }
 
-    private func get(url: URL, userAgent: String = Self.desktopUA) async throws -> Data {
-        var req = URLRequest(url: url, timeoutInterval: 20)
+    private func get(url: URL, userAgent: String = Self.desktopUA, timeout: TimeInterval = 20) async throws -> Data {
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         let (data, response) = try await transport(req)

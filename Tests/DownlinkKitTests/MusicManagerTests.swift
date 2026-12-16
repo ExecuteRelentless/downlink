@@ -28,6 +28,8 @@ import DownlinkKit
             fetchCollection: { _ in
                 SpotifyCollection(kind: .playlist, id: "pl1", title: "Test Mix", subtitle: "Me", tracks: [track1, track2])
             },
+            enrichTrackArtwork: { _, _, _ in [:] },
+            fetchTrackCoverArtURL: { _ in nil },
             searchYouTube: { track, _ in
                 searchCalls.record(track.id)
                 if track.id == "t1" {
@@ -163,6 +165,8 @@ import DownlinkKit
         let track = SpotifyTrack(id: "t-cancel", title: "Slow Song", artists: ["Artist"], album: "Album", trackNumber: 1, durationMs: 180_000)
         let pipeline = MusicPipeline(
             fetchCollection: { _ in SpotifyCollection(kind: .track, id: "t-cancel", title: "Slow Song", subtitle: "Artist", tracks: [track]) },
+            enrichTrackArtwork: { _, _, _ in [:] },
+            fetchTrackCoverArtURL: { _ in nil },
             searchYouTube: { _, _ in
                 [YouTubeCandidate(id: "yt-c", title: "Slow Song", channel: "Artist - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=yt-c")!)]
             },
@@ -233,6 +237,8 @@ import DownlinkKit
 
         let pipeline = MusicPipeline(
             fetchCollection: { _ in SpotifyCollection(kind: .playlist, id: "p", title: "P", subtitle: "S", tracks: [t1, t2, t3]) },
+            enrichTrackArtwork: { _, _, _ in [:] },
+            fetchTrackCoverArtURL: { _ in nil },
             searchYouTube: { tr, _ in
                 [YouTubeCandidate(id: tr.id, title: "Same Song", channel: "Same Artist - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=\(tr.id)")!)]
             },
@@ -281,6 +287,8 @@ import DownlinkKit
         let track = SpotifyTrack(id: "act1", title: "Active Song", artists: ["Artist"], durationMs: 180_000)
         let pipeline = MusicPipeline(
             fetchCollection: { _ in SpotifyCollection(kind: .track, id: "act1", title: "Active Song", subtitle: "Artist", tracks: [track]) },
+            enrichTrackArtwork: { _, _, _ in [:] },
+            fetchTrackCoverArtURL: { _ in nil },
             searchYouTube: { _, _ in
                 [YouTubeCandidate(id: "yt", title: "Active Song", channel: "Artist - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=yt")!)]
             },
@@ -354,6 +362,8 @@ import DownlinkKit
         let taggedCovers = CoverRecorder()
         let pipeline = MusicPipeline(
             fetchCollection: { _ in SpotifyCollection(kind: .playlist, id: "pl", title: "Mix", subtitle: "Me", coverArtURL: URL(string: "https://example.test/playlist-mosaic.jpg"), tracks: [t1, t2, t3]) },
+            enrichTrackArtwork: { _, _, _ in [:] },
+            fetchTrackCoverArtURL: { _ in nil },
             searchYouTube: { tr, _ in
                 [YouTubeCandidate(id: tr.id, title: tr.title, channel: "\(tr.primaryArtist) - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=\(tr.id)")!)]
             },
@@ -418,6 +428,8 @@ import DownlinkKit
         let searchCalls = CallRecorder()
         let pipeline = MusicPipeline(
             fetchCollection: { _ in SpotifyCollection(kind: .track, id: "ext1", title: "Offline Drive Song", subtitle: "Artist", tracks: [track]) },
+            enrichTrackArtwork: { _, _, _ in [:] },
+            fetchTrackCoverArtURL: { _ in nil },
             searchYouTube: { tr, _ in
                 searchCalls.record(tr.id)
                 return [YouTubeCandidate(id: "yt-ext", title: "Offline Drive Song", channel: "Artist - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=yt-ext")!)]
@@ -489,6 +501,183 @@ import DownlinkKit
         let deepNew = dir.path("a/b/c")
         #expect(MusicPath.nearestExistingDirectory(deepNew).standardizedFileURL == dir.url.standardizedFileURL)
     }
+
+    @MainActor
+    @Test func defaultReachabilitySkipsVolumeScanOutsideVolumesAndDetachesUnderVolumes() async {
+        let scanCalls = LockedCounter()
+        let mainThreadFlags = ThreadRecorder()
+
+        let bootOK = await MusicPipeline.defaultIsDestinationReachable("/Users/someone/Downloads/Music") {
+            _ = scanCalls.increment()
+            mainThreadFlags.record(Thread.isMainThread)
+            return []
+        }
+        #expect(bootOK == true)
+        #expect(scanCalls.value == 0)
+
+        let volumeOK = await MusicPipeline.defaultIsDestinationReachable("/Volumes/Passport/Music") {
+            _ = scanCalls.increment()
+            mainThreadFlags.record(Thread.isMainThread)
+            return ["/Volumes/Passport"]
+        }
+        #expect(volumeOK == true)
+        #expect(scanCalls.value == 1)
+        #expect(mainThreadFlags.allOffMainThread)
+    }
+
+    @MainActor
+    @Test func downloadMusicClearsNoticeWhenFallbackDestinationFailsLaterChecks() async throws {
+        let dir = try TempDir()
+        let suite = "test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let env = AppEnvironment(
+            home: dir.url,
+            stateRoot: dir.path("state"),
+            defaultDownloadDir: dir.path("downloads"),
+            ytDlp: try dir.executable("bin/yt-dlp", printing: "2026.12.12"),
+            ffmpeg: try dir.executable("bin/ffmpeg", printing: "ffmpeg version 8.1.4")
+        )
+        let settings = Settings(defaults: defaults, defaultDownloadDir: env.defaultDownloadDir)
+        // Main downloads folder lives on an unplugged USB drive; fallback default is env.defaultDownloadDir/Music.
+        settings.downloadDir = URL(fileURLWithPath: "/Volumes/MissingUSB/Downloads", isDirectory: true)
+        // Block the fallback Downloads root so WriteProbe fails cleanly after fallback selection.
+        try FileManager.default.createDirectory(at: env.defaultDownloadDir, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: env.defaultDownloadDir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: env.defaultDownloadDir.path) }
+
+        let model = AppModel(environment: env, defaults: defaults)
+        let responder = Task {
+            while !Task.isCancelled {
+                if model.alert != nil { model.answer(.ok) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        defer { responder.cancel() }
+        let track = SpotifyTrack(id: "fb1", title: "Fallback Song", artists: ["Artist"], durationMs: 180_000)
+        let accepted = await model.downloadMusic([track])
+        #expect(accepted == false)
+        #expect(model.notice == nil)
+        #expect(model.music.items.isEmpty)
+    }
+
+    @MainActor
+    @Test func lazyArtworkEnrichmentCancelsOnNewLinkAndDownloadTimeLookupRecoversNilArt() async throws {
+        let dir = try TempDir()
+        let env = AppEnvironment(
+            home: dir.url,
+            stateRoot: dir.path("state"),
+            defaultDownloadDir: dir.path("downloads"),
+            node: dir.path("bin/node"),
+            ytDlp: dir.path("bin/yt-dlp"),
+            ffmpeg: dir.path("bin/ffmpeg")
+        )
+        try FileManager.default.createDirectory(at: dir.path("bin"), withIntermediateDirectories: true)
+        for tool in ["node", "yt-dlp", "ffmpeg"] {
+            try dir.executable("bin/\(tool)", printing: tool == "ffmpeg" ? "ffmpeg version 8.1.4" : "2026.12.12")
+        }
+
+        let plTrack1 = SpotifyTrack(id: "lazy1", title: "Lazy One", artists: ["A1"], durationMs: 180_000, coverArtURL: nil)
+        let plTrack2 = SpotifyTrack(id: "lazy2", title: "Lazy Two", artists: ["A2"], durationMs: 180_000, coverArtURL: nil)
+        let albumTrack = SpotifyTrack(id: "alb1", title: "Instant Album Track", artists: ["B1"], album: "Alb", durationMs: 180_000, coverArtURL: URL(string: "https://example.test/alb.jpg"))
+
+        let firstEnrichCancelled = AsyncLatch()
+        let enrichStarted = AsyncLatch()
+        let lookupCalls = CallRecorder()
+        let taggedCovers = CoverRecorder()
+
+        let pipeline = MusicPipeline(
+            fetchCollection: { link in
+                if link.id == "37i9dQZF1DX4UtSsGT1Sbe" {
+                    return SpotifyCollection(kind: .playlist, id: link.id, title: "Mix", subtitle: "Me", tracks: [plTrack1, plTrack2])
+                }
+                return SpotifyCollection(kind: .album, id: link.id, title: "Alb", subtitle: "B1", tracks: [albumTrack])
+            },
+            enrichTrackArtwork: { _, _, _ in
+                enrichStarted.signal()
+                do {
+                    try await Task.sleep(for: .seconds(10))
+                } catch is CancellationError {
+                    firstEnrichCancelled.signal()
+                    throw CancellationError()
+                }
+                return [:]
+            },
+            fetchTrackCoverArtURL: { trackID in
+                lookupCalls.record(trackID)
+                if trackID == "lazy1" {
+                    return URL(string: "https://example.test/lazy1-art.jpg")
+                }
+                return nil
+            },
+            searchYouTube: { tr, _ in
+                [YouTubeCandidate(id: tr.id, title: tr.title, channel: "\(tr.primaryArtist) - Topic", durationSeconds: 180, url: URL(string: "https://www.youtube.com/watch?v=\(tr.id)")!)]
+            },
+            downloadAudio: { _, staging, _, _ in
+                try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                let f = staging.appendingPathComponent("audio.m4a")
+                try Data("a".utf8).write(to: f)
+                return f
+            },
+            downloadCoverArt: { url, staging in
+                try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                let f = staging.appendingPathComponent("cover.jpg")
+                try? Data(url.absoluteString.utf8).write(to: f)
+                return f
+            },
+            tagAndWrite: { _, cover, output, track, _, _ in
+                taggedCovers.record(track.id, cover.flatMap { try? String(contentsOf: $0, encoding: .utf8) })
+                try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("tagged".utf8).write(to: output)
+            }
+        )
+
+        let settings = Settings(defaults: UserDefaults(suiteName: "test-\(UUID().uuidString)")!, defaultDownloadDir: env.defaultDownloadDir)
+        let manager = MusicManager(environment: env, settings: settings, pipeline: pipeline)
+        await manager.resolveTools()
+
+        // 1. Pasting playlist returns immediately (.loaded), starts lazy enrichment, and cancels on a new link.
+        manager.linkInput = "https://open.spotify.com/playlist/37i9dQZF1DX4UtSsGT1Sbe"
+        await manager.submitLink()
+        guard case .loaded(let firstLoaded) = manager.fetchPhase else {
+            Issue.record("Expected loaded playlist, got \(manager.fetchPhase)")
+            return
+        }
+        #expect(firstLoaded.id == "37i9dQZF1DX4UtSsGT1Sbe")
+        await enrichStarted.wait()
+
+        manager.linkInput = "https://open.spotify.com/album/5Z9iiGl2FcIfa3BMiv6OIw"
+        await firstEnrichCancelled.wait() // Cancelled as soon as a new link is pasted/submitted
+
+        await manager.submitLink()
+        guard case .loaded(let secondLoaded) = manager.fetchPhase else {
+            Issue.record("Expected loaded album, got \(manager.fetchPhase)")
+            return
+        }
+        #expect(secondLoaded.id == "5Z9iiGl2FcIfa3BMiv6OIw")
+
+        // 2. Download-time art lookup: resolves lazy1, embeds nothing for lazy2, and skips lookup for albumTrack.
+        let musicRoot = env.defaultDownloadDir.appendingPathComponent("Music", isDirectory: true)
+        manager.enqueueTracks([plTrack1, plTrack2, albumTrack], to: musicRoot)
+        let settled = await waitUntilMain { manager.items.count == 3 && manager.items.allSatisfy { !$0.stage.isActive } }
+        #expect(settled)
+
+        #expect(lookupCalls.count(for: "lazy1") == 1)
+        #expect(lookupCalls.count(for: "lazy2") == 1)
+        #expect(lookupCalls.count(for: "alb1") == 0)
+        #expect(taggedCovers.value(for: "lazy1") == "https://example.test/lazy1-art.jpg")
+        #expect(taggedCovers.value(for: "lazy2") == nil)
+        #expect(taggedCovers.value(for: "alb1") == "https://example.test/alb.jpg")
+        #expect(manager.items.first { $0.track.id == "lazy1" }?.track.coverArtURL?.absoluteString == "https://example.test/lazy1-art.jpg")
+    }
+}
+
+private final class ThreadRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flags: [Bool] = []
+    func record(_ isMain: Bool) { lock.withLock { flags.append(isMain) } }
+    var allOffMainThread: Bool { lock.withLock { !flags.isEmpty && flags.allSatisfy { !$0 } } }
 }
 
 private final class CoverRecorder: @unchecked Sendable {
@@ -522,6 +711,7 @@ private final class ConcurrencyCounter: @unchecked Sendable {
 private final class LockedCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
+    var value: Int { lock.withLock { count } }
     func increment() -> Int {
         lock.withLock {
             count += 1

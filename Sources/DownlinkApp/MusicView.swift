@@ -60,8 +60,8 @@ struct MusicView: View {
             fieldFocused = true
             syncSelection(for: model.music.fetchPhase)
         }
-        .onChange(of: model.music.fetchPhase) { _, phase in
-            syncSelection(for: phase)
+        .onChange(of: phaseTag) { _, _ in
+            syncSelection(for: model.music.fetchPhase)
         }
     }
 

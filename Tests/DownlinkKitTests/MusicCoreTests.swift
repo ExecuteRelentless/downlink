@@ -137,6 +137,12 @@ import DownlinkKit
             try SpotifyParser.parseEmbedHTML("<html><body>Spotify updated</body></html>", kind: .track, id: "abc")
         }
     }
+
+    @Test func parsesOEmbedThumbnailFallback() throws {
+        let json = Data(#"{"title":"Song","thumbnail_url":"https://i.scdn.co/image/thumb123"}"#.utf8)
+        #expect(SpotifyParser.parseOEmbedThumbnailURL(json)?.absoluteString == "https://i.scdn.co/image/thumb123")
+        #expect(SpotifyParser.parseOEmbedThumbnailURL(Data("{}".utf8)) == nil)
+    }
 }
 
 @Suite struct YouTubeMatcherTests {
