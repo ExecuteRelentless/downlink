@@ -41,6 +41,8 @@ public final class AppModel {
     public let settings: Settings
     /// Downlink's own updates; independent of the engine and of torlink's updates.
     public let appUpdater: AppUpdater
+    /// Music downloads from Spotify links (yt-dlp + ffmpeg).
+    public let music: MusicManager
 
     public private(set) var toolPhase: ToolPhase = .locating
     /// Where new downloads go (Settings). Observable, unlike `settings`.
@@ -75,8 +77,9 @@ public final class AppModel {
     public private(set) var sharingCount = 0
     /// Bytes per second across every finished item being shared.
     public private(set) var uploadRate = 0.0
-    /// The main window's one list: downloads, then finished items.
-    public private(set) var transfers: [TransferRow] = []
+    /// The main window's one list: downloads, then finished items, plus Music items.
+    public internal(set) var transfers: [TransferRow] = []
+    @ObservationIgnored var torrentRows: [TransferRow] = []
     /// Moves in flight: how much has reached the drive, by item id.
     @ObservationIgnored private var moveFractions: [String: Double] = [:]
     @ObservationIgnored private var pendingOpens: [ExternalOpen] = []
@@ -177,6 +180,9 @@ public final class AppModel {
         self.completionSound = settings.completionSound
         self.ledger = DestinationLedger.load(from: environment.ledgerFile)
         self.appUpdater = AppUpdater(environment: environment, settings: settings)
+        self.music = MusicManager(environment: environment, settings: settings)
+        self.music.onItemsChanged = { [weak self] in self?.rebuildTransfers() }
+        rebuildTransfers()
     }
 
     // MARK: Tools
@@ -184,6 +190,7 @@ public final class AppModel {
     /// Picks the engine (newest verified update, one previous, then the bundled one) and
     /// starts the first that runs, falling back down the order.
     public func locateTools() async {
+        Task { await music.resolveTools() }
         toolPhase = .locating
         fallbackNotice = nil
         launched = nil
@@ -536,6 +543,7 @@ public final class AppModel {
     /// Quit: close the pipe so serve flushes its state and exits (downloads resume next launch).
     public func shutdown() async {
         cancelSearch()
+        music.shutdown()
         updateTask?.cancel()
         // A start still queued or booting gives up its engine instead of outliving the quit.
         startTicket += 1
@@ -588,11 +596,11 @@ public final class AppModel {
         }
         driveRelocations(rows)
         saveTorrentCopies(rows)
-        if transfers != rows {
-            let finished = Completion.newlyFinished(previous: transfers, current: rows)
-            transfers = rows
-            if !finished.isEmpty, completionSound { onFinished?(finished) }
+        if torrentRows != rows {
+            torrentRows = rows
         }
+        music.refreshMissing()
+        rebuildTransfers()
         let newTotals = TransferList.totals(rows, uploadRate: result.uploadRate)
         if totals != newTotals { totals = newTotals }
         pendingIds.subtract(result.downloads.map(\.id) + result.finished.map(\.id))
@@ -603,7 +611,7 @@ public final class AppModel {
 
     // MARK: Downloads
 
-    public var activeDownloadCount: Int { downloads.filter(\.isActive).count }
+    public var activeDownloadCount: Int { downloads.filter(\.isActive).count + music.activeCount }
 
     /// True once the engine knows this info hash (or it was just added).
     public func isKnown(_ id: String) -> Bool {
@@ -904,7 +912,7 @@ public final class AppModel {
 
     public func place(_ url: URL) -> DestinationInfo? { places[url.standardizedFileURL.path] }
 
-    private func noteRecent(_ url: URL) {
+    func noteRecent(_ url: URL) {
         let url = url.standardizedFileURL
         guard url != downloadDir.standardizedFileURL else { return }
         recentDestinations = Array(([url] + recentDestinations.filter { $0.standardizedFileURL != url }).prefix(5))
@@ -1156,7 +1164,13 @@ public final class AppModel {
     /// Runs `action` over the transfers with these ids as one request batch. A failing call
     /// doesn't stop the rest (Pause All with one gone item still pauses the others).
     public func apply(_ action: TransferAction, to ids: Set<String>) {
-        var rows = transfers(ids)
+        let allSelected = transfers(ids)
+        let musicIDs = Set(allSelected.filter(\.isMusic).map(\.id))
+        if !musicIDs.isEmpty {
+            music.apply(action, to: musicIDs)
+        }
+        var rows = allSelected.filter { !$0.isMusic }
+        if rows.isEmpty { return }
         if action == .resume {
             // A user Resume clears any hold; space and size holds are checked again first.
             let rechecked = rows.filter { row in row.state == .paused && ledger[row.id]?.hold?.isUserFixable == true }
@@ -1209,7 +1223,7 @@ public final class AppModel {
 
     /// True when `action` would do something for at least one of these ids.
     public func can(_ action: TransferAction, _ ids: Set<String>) -> Bool {
-        !TransferActions.plan(action, rows: transfers(ids), keepSharing: false).isEmpty
+        transfers(ids).contains { TransferActions.canApply(action, to: $0) }
     }
 
     /// The transfers with these ids, in queue order.
@@ -1259,12 +1273,22 @@ public final class AppModel {
 
     /// The folder a transfer is in: the online drive's folder once moved there.
     public func folder(for row: TransferRow) -> URL {
+        if let music = row.music {
+            if let path = music.outputPath {
+                return URL(fileURLWithPath: path).deletingLastPathComponent()
+            }
+            return URL(fileURLWithPath: music.destinationRoot, isDirectory: true)
+        }
         if let final = row.placement?.finalPath { return URL(fileURLWithPath: final).deletingLastPathComponent() }
         return row.dir.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? downloadDir
     }
 
     /// Where a transfer's data is so far, or `.missing`.
     public func locate(_ row: TransferRow) -> FinishedItem {
+        if let music = row.music {
+            guard let path = music.outputPath, FileManager.default.fileExists(atPath: path) else { return .missing }
+            return .file(URL(fileURLWithPath: path))
+        }
         let chosen = torrentFiles[row.id].flatMap { FinishedItemLocator.chosenPaths($0, selected: row.selectedFiles) }
         if let final = row.placement?.finalPath { return FinishedItemLocator.resolve(url: URL(fileURLWithPath: final), chosen: chosen) }
         return FinishedItemLocator.resolve(dir: folder(for: row).path, name: row.name, chosen: chosen)

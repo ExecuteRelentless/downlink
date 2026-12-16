@@ -5,6 +5,55 @@ public enum TransferState: String, Sendable, Equatable, CaseIterable {
     case downloading, queued, paused, failed, seeding, finished, missing, unknown
 }
 
+/// Music-specific display & inspection metadata carried on a `TransferRow`.
+public struct MusicRowMeta: Equatable, Sendable {
+    public var artist: String
+    public var primaryArtist: String
+    public var album: String?
+    public var trackNumber: Int?
+    public var year: Int?
+    public var format: MusicFormat
+    public var stage: MusicStage
+    public var outputPath: String?
+    public var youtubeURL: String?
+    public var youtubeTitle: String?
+    public var coverArtURL: URL?
+    public var destinationRoot: String
+
+    public init(
+        artist: String,
+        primaryArtist: String,
+        album: String? = nil,
+        trackNumber: Int? = nil,
+        year: Int? = nil,
+        format: MusicFormat,
+        stage: MusicStage,
+        outputPath: String? = nil,
+        youtubeURL: String? = nil,
+        youtubeTitle: String? = nil,
+        coverArtURL: URL? = nil,
+        destinationRoot: String
+    ) {
+        self.artist = artist
+        self.primaryArtist = primaryArtist
+        self.album = album
+        self.trackNumber = trackNumber
+        self.year = year
+        self.format = format
+        self.stage = stage
+        self.outputPath = outputPath
+        self.youtubeURL = youtubeURL
+        self.youtubeTitle = youtubeTitle
+        self.coverArtURL = coverArtURL
+        self.destinationRoot = destinationRoot
+    }
+}
+
+public enum TransferKind: Equatable, Sendable {
+    case torrent
+    case music(MusicRowMeta)
+}
+
 /// One line of the main window: an in-progress download or a finished item, so a
 /// download that completes keeps its id and place and only changes state.
 public struct TransferRow: Identifiable, Equatable, Sendable {
@@ -37,18 +86,26 @@ public struct TransferRow: Identifiable, Equatable, Sendable {
     /// From the torrent's metadata once the app has read it: how many files, and all their bytes.
     public var fileCount: Int?
     public var allBytes: Int64?
+    public var kind: TransferKind
 
     public init(
         id: String, name: String, state: TransferState, progress: Int = 0, totalBytes: Int64? = nil,
         downSpeed: Double = 0, upSpeed: Double = 0, peers: Int = 0, eta: Double? = nil, uploaded: Int64 = 0,
         error: String? = nil, magnet: String? = nil, dir: String? = nil, addedAt: Date? = nil, completedAt: Date? = nil,
-        placement: Placement? = nil
+        placement: Placement? = nil, kind: TransferKind = .torrent
     ) {
         (self.id, self.name, self.state, self.progress, self.totalBytes) = (id, name, state, progress, totalBytes)
         (self.downSpeed, self.upSpeed, self.peers, self.eta, self.uploaded) = (downSpeed, upSpeed, peers, eta, uploaded)
         (self.error, self.magnet, self.dir, self.addedAt, self.completedAt) = (error, magnet, dir, addedAt, completedAt)
         self.placement = placement
+        self.kind = kind
     }
+
+    public var music: MusicRowMeta? {
+        if case .music(let meta) = kind { meta } else { nil }
+    }
+
+    public var isMusic: Bool { music != nil }
 
     public var fraction: Double { Double(progress) / 100 }
 

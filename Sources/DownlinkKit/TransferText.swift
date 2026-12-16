@@ -4,8 +4,23 @@ import Foundation
 public enum TransferText {
     /// The second line: how much is here, and how long the rest takes.
     public static func progressLine(_ row: TransferRow) -> String {
+        if let music = row.music { return musicProgressLine(row, music) }
         if row.awaitingChoice { return row.fileCount.map { "\($0) files" } ?? "Getting the file list…" }
         return base(row) + (filesSuffix(row).map { " · \($0)" } ?? "")
+    }
+
+    private static func musicProgressLine(_ row: TransferRow, _ music: MusicRowMeta) -> String {
+        var parts = [music.artist]
+        if let album = music.album, !album.isEmpty { parts.append(album) }
+        switch music.stage {
+        case .finished, .missing:
+            if let total = row.totalBytes, total > 0 { parts.append(Format.bytes(total)) }
+        case .searching, .downloading, .tagging:
+            if row.progress > 0 { parts.append("\(row.progress)%") }
+        case .queued, .noMatch, .cancelled, .failed:
+            parts.append(music.format.title)
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// "8 of 12 files" for an item downloading only some of its files.
@@ -36,6 +51,7 @@ public enum TransferText {
     /// The last line: the state, with peers and speed while something moves. What the app
     /// knows about the drive comes first.
     public static func statusLine(_ row: TransferRow) -> String {
+        if let music = row.music { return musicStatusLine(row, music) }
         if let text = placementStatus(row)?.full { return text }
         if row.awaitingChoice { return "Choose files to start" }
         return switch row.state {
@@ -56,6 +72,7 @@ public enum TransferText {
 
     /// The right-hand text of a compact row.
     public static func compactStatus(_ row: TransferRow) -> String {
+        if let music = row.music { return musicCompactStatus(row, music) }
         if let text = placementStatus(row)?.compact { return text }
         if row.awaitingChoice { return "Choose files" }
         return switch row.state {
@@ -72,6 +89,34 @@ public enum TransferText {
         case .finished: "Finished"
         case .missing: "Files not found"
         case .unknown: "Working…"
+        }
+    }
+
+    private static func musicStatusLine(_ row: TransferRow, _ music: MusicRowMeta) -> String {
+        switch music.stage {
+        case .queued: "Waiting to download…"
+        case .searching: "Searching YouTube…"
+        case .downloading: row.progress > 0 ? "Downloading audio… \(row.progress)%" : "Downloading audio…"
+        case .tagging: "Writing tags & cover art…"
+        case .finished: "Finished · \(music.format.title)"
+        case .noMatch: "No match found"
+        case .cancelled: "Cancelled"
+        case .failed: "Error: \(row.error ?? "download failed")"
+        case .missing: "File not found"
+        }
+    }
+
+    private static func musicCompactStatus(_ row: TransferRow, _ music: MusicRowMeta) -> String {
+        switch music.stage {
+        case .queued: "Waiting…"
+        case .searching: "Searching…"
+        case .downloading: "\(row.progress)%"
+        case .tagging: "Tagging…"
+        case .finished: music.format.title
+        case .noMatch: "No match"
+        case .cancelled: "Cancelled"
+        case .failed: "Error"
+        case .missing: "Not found"
         }
     }
 

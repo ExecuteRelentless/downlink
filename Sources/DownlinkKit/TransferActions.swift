@@ -37,7 +37,21 @@ public enum TransferActions {
     /// means the action is unavailable. Resume never starts sharing (sharing is off by
     /// default), and Pause also stops sharing.
     public static func plan(_ action: TransferAction, rows: [TransferRow], keepSharing: Bool) -> [EngineCall] {
-        rows.flatMap { calls(action, $0, keepSharing: keepSharing) }
+        rows.filter { !$0.isMusic }.flatMap { calls(action, $0, keepSharing: keepSharing) }
+    }
+
+    /// Whether `action` applies to `row` (torrents or music).
+    public static func canApply(_ action: TransferAction, to row: TransferRow) -> Bool {
+        guard let music = row.music else {
+            return !plan(action, rows: [row], keepSharing: false).isEmpty
+        }
+        return switch action {
+        case .pause: music.stage.isActive
+        case .resume, .retry: [.failed, .noMatch, .cancelled].contains(music.stage)
+        case .remove: true
+        case .delete: music.outputPath != nil && music.stage != .missing
+        case .share, .stopSharing: false
+        }
     }
 
     private static func calls(_ action: TransferAction, _ row: TransferRow, keepSharing: Bool) -> [EngineCall] {
@@ -77,7 +91,7 @@ public enum TransferActions {
         let subject = rows.count == 1 ? "\u{201C}\(first.name)\u{201D}" : "\(rows.count) transfers"
         if deleteFiles {
             // Items moved into an online drive go to the Trash (the app moves them, not torlink).
-            if rows.allSatisfy({ $0.placement?.finalPath != nil }) {
+            if rows.allSatisfy({ $0.placement?.finalPath != nil || $0.isMusic }) {
                 return Prompt(title: "Delete the files for \(subject)?", message: "They are moved to the Trash.",
                               confirm: "Delete Files", destructive: true)
             }
